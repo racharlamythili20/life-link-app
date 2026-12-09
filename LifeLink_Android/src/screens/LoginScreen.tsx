@@ -19,7 +19,7 @@ export default function LoginScreen({ navigation }: any) {
     try {
       await login(email, password);
     } catch (err: any) {
-      Alert.alert('Login Failed', err.response?.data?.error || 'Invalid credentials');
+      Alert.alert('Login Failed', err.response?.data?.error || err.message || 'Invalid credentials');
     }
   };
 

@@ -2,6 +2,7 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import axios from '@/lib/axios';
+import { signOutSupabase } from '@/lib/supabase';
 
 interface User {
   _id: string;
@@ -37,7 +38,8 @@ interface AuthState {
 
   login: (email: string, password: string) => Promise<void>;
   register: (data: Partial<User> & { password: string }) => Promise<void>;
-  firebaseLogin: (idToken: string) => Promise<void>;
+  supabaseLogin: (accessToken: string, role?: string) => Promise<void>;
+  setAuth: (user: User, token: string, refreshToken: string) => void;
   logout: () => void;
   updateUser: (updates: Partial<User>) => void;
   clearError: () => void;
@@ -79,15 +81,16 @@ export const useAuthStore = create<AuthState>()(
             isLoading: false,
           });
         } catch (err: any) {
-          set({ error: err.response?.data?.error || 'Registration failed', isLoading: false });
+          const message = err.response?.data?.details?.join(', ') || err.response?.data?.error || 'Registration failed';
+          set({ error: message, isLoading: false });
           throw err;
         }
       },
 
-      firebaseLogin: async (idToken) => {
+      supabaseLogin: async (accessToken, role) => {
         set({ isLoading: true, error: null });
         try {
-          const { data } = await axios.post('/auth/firebase', { idToken });
+          const { data } = await axios.post('/auth/supabase', { accessToken, role });
           set({
             user: data.user,
             token: data.accessToken,
@@ -95,9 +98,13 @@ export const useAuthStore = create<AuthState>()(
             isLoading: false,
           });
         } catch (err: any) {
-          set({ error: err.response?.data?.error || 'Firebase auth failed', isLoading: false });
+          set({ error: err.response?.data?.error || 'Supabase authentication failed', isLoading: false });
           throw err;
         }
+      },
+
+      setAuth: (user, token, refreshToken) => {
+        set({ user, token, refreshToken, isLoading: false, error: null });
       },
 
       logout: () => {
@@ -105,6 +112,7 @@ export const useAuthStore = create<AuthState>()(
         if (token) {
           axios.post('/auth/logout').catch(() => {});
         }
+        signOutSupabase();
         set({ user: null, token: null, refreshToken: null });
       },
 

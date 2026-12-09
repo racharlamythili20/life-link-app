@@ -22,11 +22,11 @@ const userSchema = new mongoose.Schema({
   phone: {
     type: String,
     trim: true,
-    match: [/^\+?[1-9]\d{9,14}$/, 'Invalid phone number'],
+    match: [/^\+?\d{7,15}$/, 'Invalid phone number (use 7-15 digits)'],
   },
   password: {
     type: String,
-    minlength: 8,
+    minlength: [8, 'Password must be at least 8 characters'],
     select: false,
   },
   profileImage: {
@@ -80,7 +80,6 @@ const userSchema = new mongoose.Schema({
 
   // ─── Auth ─────────────────────────────────────────────
   supabaseUid: { type: String, unique: true, sparse: true },
-  firebaseUid: { type: String, unique: true, sparse: true },
   googleId: { type: String },
   refreshToken: { type: String, select: false },
   passwordResetToken: { type: String, select: false },
@@ -128,7 +127,6 @@ const userSchema = new mongoose.Schema({
 userSchema.index({ location: '2dsphere' });
 userSchema.index({ bloodGroup: 1, isAvailable: 1 });
 userSchema.index({ role: 1, isActive: 1 });
-userSchema.index({ email: 1 });
 
 // ─── Virtuals ─────────────────────────────────────────────
 userSchema.virtual('isEligibleToDonate').get(function () {
@@ -140,7 +138,7 @@ userSchema.virtual('isEligibleToDonate').get(function () {
 // ─── Pre-save Hook ────────────────────────────────────────
 userSchema.pre('save', async function (next) {
   if (this.phone) {
-    this.phone = this.phone.replace(/\s+/g, '');
+    this.phone = this.phone.replace(/[\s\-()]/g, '');
   }
   if (!this.isModified('password') || !this.password) return next();
   this.password = await bcrypt.hash(this.password, 12);

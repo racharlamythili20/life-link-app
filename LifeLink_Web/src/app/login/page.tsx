@@ -7,11 +7,11 @@ import { useRouter } from 'next/navigation';
 import { Eye, EyeOff, Mail, Lock, Droplets } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useAuthStore } from '@/store/authStore';
-import { signInWithGoogle } from '@/lib/firebase';
+import { signInWithGoogle } from '@/lib/supabase';
 
 export default function LoginPage() {
   const router = useRouter();
-  const { login, firebaseLogin, isLoading } = useAuthStore();
+  const { login, isLoading } = useAuthStore();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -23,7 +23,7 @@ export default function LoginPage() {
       toast.success('Welcome back!');
       router.push('/dashboard');
     } catch (err: any) {
-      toast.error(err.response?.data?.error || 'Login failed');
+      toast.error(err.response?.data?.error || err.message || 'Login failed');
     }
   };
 

@@ -3,8 +3,9 @@ import { create } from 'zustand';
 import { io, Socket } from 'socket.io-client';
 import { Alert } from 'react-native';
 import * as Notifications from 'expo-notifications';
+import { resolveBackendUrl } from '../utils/network';
 
-const SOCKET_URL = process.env.EXPO_PUBLIC_SOCKET_URL || 'https://lifelink-backend-avuk.onrender.com';
+const SOCKET_URL = resolveBackendUrl(process.env.EXPO_PUBLIC_SOCKET_URL || 'http://localhost:5000');
 
 interface SocketState {
   socket: Socket | null;
@@ -26,12 +27,10 @@ export const useSocketStore = create<SocketState>((set, get) => ({
     const currentSocket = get().socket;
     const prevToken = (get() as any)._lastToken;
 
-    // If already connected with the EXACT same token, do not reconnect
     if (currentSocket?.connected && prevToken === token) {
       return;
     }
 
-    // Disconnect unauthenticated or stale token socket
     if (currentSocket) {
       currentSocket.disconnect();
     }
@@ -46,7 +45,6 @@ export const useSocketStore = create<SocketState>((set, get) => ({
 
     socket.on('connect', () => {
       set({ isConnected: true });
-      // If token exists, extract payload and join personal and role rooms explicitly
       if (token) {
         try {
           const payloadBase64 = token.split('.')[1];
@@ -68,7 +66,6 @@ export const useSocketStore = create<SocketState>((set, get) => ({
         activeRequests: [request, ...state.activeRequests.filter(r => r._id !== request._id).slice(0, 49)]
       }));
 
-      // Show local notification
       try {
         await Notifications.scheduleNotificationAsync({
           content: {

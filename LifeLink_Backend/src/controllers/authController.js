@@ -1,7 +1,7 @@
 // src/controllers/authController.js
 const jwt = require('jsonwebtoken');
 const crypto = require('crypto');
-const admin = require('../config/firebase');
+const supabase = require('../config/supabase');
 const User = require('../models/User');
 const { sendEmail } = require('../utils/email');
 const logger = require('../utils/logger');
@@ -24,36 +24,73 @@ const generateTokens = (userId) => {
   return { accessToken, refreshToken };
 };
 
+// Best-effort sync to Supabase public.users (never blocks MongoDB auth flow)
+const syncUserToSupabase = async (user) => {
+  if (!supabase) return;
+  try {
+    await supabase.from('users').upsert(
+      {
+        email: user.email,
+        name: user.name,
+        phone: user.phone || null,
+        role: user.role || 'donor',
+        blood_group: user.bloodGroup || null,
+        profile_image: user.profileImage || '',
+        is_verified: !!user.isVerified,
+        is_available: user.isAvailable !== false,
+        supabase_uid: user.supabaseUid || null,
+      },
+      { onConflict: 'email' }
+    );
+  } catch (err) {
+    logger.debug('Supabase user sync skipped:', err.message);
+  }
+};
+
 // ─── Register ─────────────────────────────────────────────
 exports.register = async (req, res, next) => {
   try {
     const { name, email, password, phone, role, bloodGroup, age, weight } = req.body;
 
-    const sanitizedEmail = email ? email.trim().toLowerCase() : email;
+    if (!name || !name.trim()) {
+      return res.status(400).json({ error: 'Name is required' });
+    }
+    if (!email || !email.trim()) {
+      return res.status(400).json({ error: 'Email is required' });
+    }
+    if (!password || password.length < 8) {
+      return res.status(400).json({ error: 'Password must be at least 8 characters' });
+    }
+
+    const sanitizedEmail = email.trim().toLowerCase();
     const existing = await User.findOne({ email: sanitizedEmail });
     if (existing) {
       return res.status(409).json({ error: 'Email already registered' });
     }
 
     const userData = {
-      name,
+      name: name.trim(),
       email: sanitizedEmail,
       password,
       role: role || 'donor',
     };
 
-    // Sanitize phone number (strip spaces) and omit if empty
-    if (phone && phone.trim() !== '') {
-      userData.phone = phone.replace(/\s+/g, '');
+    // Sanitize phone number (strip spaces, dashes, parens) and omit if empty
+    if (phone && String(phone).trim() !== '') {
+      userData.phone = String(phone).replace(/[\s\-()]/g, '');
     }
 
     // Omit bloodGroup if empty to avoid enum validation failure
-    if (bloodGroup && bloodGroup.trim() !== '') {
+    if (bloodGroup && String(bloodGroup).trim() !== '') {
       userData.bloodGroup = bloodGroup;
     }
 
-    if (age) userData.age = Number(age);
-    if (weight) userData.weight = Number(weight);
+    if (age !== undefined && age !== '' && !Number.isNaN(Number(age))) {
+      userData.age = Number(age);
+    }
+    if (weight !== undefined && weight !== '' && !Number.isNaN(Number(weight))) {
+      userData.weight = Number(weight);
+    }
 
     const verificationToken = crypto.randomBytes(32).toString('hex');
     userData.emailVerificationToken = crypto
@@ -63,13 +100,16 @@ exports.register = async (req, res, next) => {
 
     const user = await User.create(userData);
 
-    // Send verification email
-    const verifyUrl = `${process.env.CLIENT_URL}/verify-email/${verificationToken}`;
+    // Non-blocking sync to Supabase
+    syncUserToSupabase(user);
+
+    // Send verification email (optional if SMTP configured)
+    const verifyUrl = `${process.env.CLIENT_URL || 'http://localhost:3000'}/verify-email/${verificationToken}`;
     await sendEmail({
-      to: email,
+      to: sanitizedEmail,
       subject: 'LifeLink – Verify Your Email',
       html: `
-        <h2>Welcome to LifeLink, ${name}!</h2>
+        <h2>Welcome to LifeLink, ${user.name}!</h2>
         <p>Click below to verify your email address:</p>
         <a href="${verifyUrl}" style="background:#dc2626;color:white;padding:12px 24px;border-radius:8px;text-decoration:none;">
           Verify Email
@@ -97,8 +137,6 @@ exports.register = async (req, res, next) => {
 exports.login = async (req, res, next) => {
   try {
     const { email, password } = req.body;
-
-    // Sanitize email same way as registration (trim + lowercase)
     const sanitizedEmail = email ? email.trim().toLowerCase() : email;
 
     const user = await User.findOne({ email: sanitizedEmail }).select('+password +refreshToken');
@@ -129,91 +167,71 @@ exports.login = async (req, res, next) => {
   }
 };
 
-// ─── Supabase Auth ────────────────────────────────────────
+// ─── Supabase / Google OAuth Auth ─────────────────────────
 exports.supabaseAuth = async (req, res, next) => {
   try {
-    const supabase = require('../config/supabase');
-    if (!supabase) {
-      return res.status(503).json({ error: 'Supabase Auth is not configured on this server.' });
-    }
     const token = req.body.accessToken || req.body.idToken || req.headers.authorization?.split(' ')[1];
-    if (!token) {
-      return res.status(400).json({ error: 'Supabase access token required' });
+    const requestedRole = ['donor', 'receiver', 'hospital'].includes(req.body.role) ? req.body.role : 'donor';
+
+    let uid = null;
+    let email = null;
+    let name = null;
+    let picture = '';
+
+    if (supabase && token) {
+      try {
+        const { data: { user: sbUser }, error } = await supabase.auth.getUser(token);
+        if (!error && sbUser) {
+          uid = sbUser.id;
+          email = sbUser.email?.toLowerCase();
+          name = sbUser.user_metadata?.full_name || sbUser.user_metadata?.name || email?.split('@')[0];
+          picture = sbUser.user_metadata?.avatar_url || sbUser.user_metadata?.picture || '';
+        } else if (error) {
+          return res.status(401).json({ error: 'Invalid Supabase token: ' + error.message });
+        }
+      } catch (fetchErr) {
+        logger.warn('Supabase auth verification unreachable, falling back to JWT/Google token check:', fetchErr.message);
+      }
     }
 
-    const { data: { user: sbUser }, error } = await supabase.auth.getUser(token);
-    if (error || !sbUser) {
-      return res.status(401).json({ error: 'Invalid Supabase token: ' + (error?.message || 'User not found') });
+    // Fallback: verify Google ID token directly via Google's tokeninfo endpoint if provided
+    if (!email && req.body.googleCredential) {
+      const gRes = await fetch(`https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(req.body.googleCredential)}`);
+      if (!gRes.ok) {
+        return res.status(401).json({ error: 'Invalid Google credential' });
+      }
+      const gData = await gRes.json();
+      email = gData.email?.toLowerCase();
+      name = gData.name || email?.split('@')[0];
+      picture = gData.picture || '';
+      uid = gData.sub;
     }
 
-    const uid = sbUser.id;
-    const email = sbUser.email;
-    const name = sbUser.user_metadata?.full_name || sbUser.user_metadata?.name || email.split('@')[0];
-    const picture = sbUser.user_metadata?.avatar_url || sbUser.user_metadata?.picture || '';
-
-    let user = await User.findOne({ $or: [{ supabaseUid: uid }, { email }] });
-    if (!user) {
-      user = await User.create({
-        name,
-        email,
-        supabaseUid: uid,
-        profileImage: picture,
-        isVerified: true,
-        role: 'donor',
-      });
-    } else if (!user.supabaseUid) {
-      user.supabaseUid = uid;
-      await user.save({ validateBeforeSave: false });
+    if (!email) {
+      return res.status(400).json({ error: 'Valid Supabase or Google authentication token is required.' });
     }
 
-    if (user.isBlocked) {
-      return res.status(403).json({ error: 'Account blocked' });
-    }
-
-    const { accessToken, refreshToken } = generateTokens(user._id);
-    user.refreshToken = refreshToken;
-    await user.save({ validateBeforeSave: false });
-
-    res.json({
-      user: user.toSafeObject(),
-      accessToken,
-      refreshToken,
-    });
-  } catch (err) {
-    next(err);
-  }
-};
-
-// ─── Firebase Auth ────────────────────────────────────────
-exports.firebaseAuth = async (req, res, next) => {
-  try {
-    if (!admin.apps || !admin.apps.length) {
-      return res.status(503).json({ error: 'Firebase Auth is not configured on this server.' });
-    }
-    const { idToken } = req.body;
-
-    const decoded = await admin.auth().verifyIdToken(idToken);
-    const { uid, email, name, picture } = decoded;
-
-    let user = await User.findOne({ $or: [{ firebaseUid: uid }, { email }] });
-
+    let user = await User.findOne({ $or: [...(uid ? [{ supabaseUid: uid }] : []), { email }] });
     if (!user) {
       user = await User.create({
         name: name || email.split('@')[0],
         email,
-        firebaseUid: uid,
-        profileImage: picture || '',
+        ...(uid ? { supabaseUid: uid } : {}),
+        profileImage: picture,
         isVerified: true,
-        role: 'donor',
+        role: requestedRole,
       });
-    } else if (!user.firebaseUid) {
-      user.firebaseUid = uid;
+    } else if (uid && !user.supabaseUid) {
+      user.supabaseUid = uid;
+      if (!user.profileImage && picture) user.profileImage = picture;
       await user.save({ validateBeforeSave: false });
     }
 
     if (user.isBlocked) {
       return res.status(403).json({ error: 'Account blocked' });
     }
+
+    syncUserToSupabase(user);
 
     const { accessToken, refreshToken } = generateTokens(user._id);
     user.refreshToken = refreshToken;
@@ -225,9 +243,6 @@ exports.firebaseAuth = async (req, res, next) => {
       refreshToken,
     });
   } catch (err) {
-    if (err.code?.startsWith('auth/')) {
-      return res.status(401).json({ error: 'Invalid Firebase token' });
-    }
     next(err);
   }
 };
@@ -276,17 +291,16 @@ exports.forgotPassword = async (req, res, next) => {
     const sanitizedEmail = email ? email.trim().toLowerCase() : email;
     const user = await User.findOne({ email: sanitizedEmail });
 
-    // Always return success to prevent email enumeration
     if (!user) return res.json({ message: 'If this email exists, a reset link has been sent.' });
 
     const resetToken = crypto.randomBytes(32).toString('hex');
     user.passwordResetToken = crypto.createHash('sha256').update(resetToken).digest('hex');
-    user.passwordResetExpires = Date.now() + 60 * 60 * 1000; // 1 hour
+    user.passwordResetExpires = Date.now() + 60 * 60 * 1000;
     await user.save({ validateBeforeSave: false });
 
-    const resetUrl = `${process.env.CLIENT_URL}/reset-password/${resetToken}`;
+    const resetUrl = `${process.env.CLIENT_URL || 'http://localhost:3000'}/reset-password/${resetToken}`;
     await sendEmail({
-      to: email,
+      to: sanitizedEmail,
       subject: 'LifeLink – Password Reset Request',
       html: `
         <h2>Password Reset</h2>

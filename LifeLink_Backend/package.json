@@ -6,7 +6,7 @@
   "scripts": {
     "start": "node src/server.js",
     "dev": "nodemon src/server.js",
-    "test": "jest",
+    "test": "node test_integration_suite.js",
     "test:load": "node LoadTesting/scripts/generateReport.js"
   },
   "dependencies": {

@@ -32,25 +32,9 @@ exports.sendEmail = async ({ to, subject, html, text }) => {
   }
 };
 
-// ─────────────────────────────────────────────────────────────────────────────
-// src/utils/fcm.js
-const admin = require('../config/firebase');
-
 exports.sendPushNotification = async (tokens, { title, body, data = {} }) => {
-  if (!tokens || tokens.length === 0 || !admin.apps.length) return;
-
-  const message = {
-    notification: { title, body },
-    data: Object.fromEntries(Object.entries(data).map(([k, v]) => [k, String(v)])),
-    tokens: Array.isArray(tokens) ? tokens : [tokens],
-  };
-
-  try {
-    const response = await admin.messaging().sendMulticast(message);
-    return response;
-  } catch (err) {
-    logger.error('FCM error:', err.message);
-  }
+  if (!tokens || tokens.length === 0) return;
+  logger.debug(`Push notification skipped/delegated to Socket.IO & Supabase Realtime: ${title}`);
 };
 
 // ─────────────────────────────────────────────────────────────────────────────

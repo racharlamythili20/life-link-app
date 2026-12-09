@@ -24,13 +24,14 @@ export default function RegisterScreen({ navigation }: any) {
   const handleRegister = async () => {
     if (submitting || isLoading) return;
     if (!form.name || !form.email || !form.password) return Alert.alert('Error', 'Fill all required fields');
+    if (form.password.length < 8) return Alert.alert('Error', 'Password must be at least 8 characters');
     if (form.role === 'donor' && !form.bloodGroup) return Alert.alert('Error', 'Please select your blood group');
     
     setSubmitting(true);
     try {
       await register(form);
     } catch (err: any) {
-      Alert.alert('Registration Failed', err.response?.data?.error || 'Please try again');
+      Alert.alert('Registration Failed', err.response?.data?.details?.join(', ') || err.response?.data?.error || err.message || 'Please try again');
     } finally {
       setSubmitting(false);
     }

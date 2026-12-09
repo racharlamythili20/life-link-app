@@ -54,3 +54,4 @@ Scan the QR code with **Expo Go** or press `a` to run on an Android emulator.
 The complete PostgreSQL SQL schema for Supabase is located at:
 `LifeLink_Backend/supabase_schema.sql`
 Run this script in the **Supabase SQL Editor** to initialize all tables, indexes, storage buckets, RLS policies, and realtime triggers.
+

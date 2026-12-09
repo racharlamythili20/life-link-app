@@ -7,7 +7,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { User, Mail, Lock, Phone, Droplets, Building2, Users, ArrowRight, ArrowLeft, Check } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useAuthStore } from '@/store/authStore';
-import { signInWithGoogle } from '@/lib/firebase';
+import { signInWithGoogle } from '@/lib/supabase';
 
 const BLOOD_GROUPS = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];
 
@@ -20,7 +20,7 @@ const ROLES = [
 function RegisterForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { register, firebaseLogin, isLoading } = useAuthStore();
+  const { register, isLoading } = useAuthStore();
 
   const [step, setStep] = useState(1);
   const [submitting, setSubmitting] = useState(false);
@@ -33,7 +33,13 @@ function RegisterForm() {
   const update = (field: string, value: string) =>
     setForm(prev => ({ ...prev, [field]: value }));
 
-  const handleNext = () => setStep(s => s + 1);
+  const handleNext = () => {
+    if (step === 2 && form.password.length < 8) {
+      toast.error('Password must be at least 8 characters');
+      return;
+    }
+    setStep(s => s + 1);
+  };
   const handleBack = () => setStep(s => s - 1);
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -49,7 +55,7 @@ function RegisterForm() {
       toast.success('Account created! Please verify your email.');
       router.push('/dashboard');
     } catch (err: any) {
-      toast.error(err.response?.data?.error || 'Registration failed');
+      toast.error(err.response?.data?.details?.join(', ') || err.response?.data?.error || err.message || 'Registration failed');
     } finally {
       setSubmitting(false);
     }
@@ -57,7 +63,7 @@ function RegisterForm() {
 
   const handleGoogle = async () => {
     try {
-      await signInWithGoogle();
+      await signInWithGoogle(form.role);
     } catch (err: any) {
       toast.error(err?.message || 'Google sign-in failed');
     }

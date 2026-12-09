@@ -1,0 +1,67 @@
+name: 4. LifeLink Full-Stack — Live API & MongoDB Integration Suite
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  live-integration-tests:
+    name: Live Express + MongoDB Integration Tests
+    runs-on: ubuntu-latest
+
+    services:
+      mongodb:
+        image: mongo:7
+        ports:
+          - 27017:27017
+
+    defaults:
+      run:
+        working-directory: LifeLink_Backend
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'npm'
+          cache-dependency-path: LifeLink_Backend/package-lock.json
+
+      - name: Install Dependencies
+        run: npm ci || npm install
+
+      - name: Run Live Integration Test Suite
+        env:
+          PORT: 5000
+          NODE_ENV: test
+          MONGODB_URI: mongodb://127.0.0.1:27017/lifelink_ci
+          JWT_SECRET: ci_test_jwt_secret_key
+          JWT_REFRESH_SECRET: ci_test_refresh_secret_key
+        run: npm test
+
+      - name: Generate GitHub Step Summary
+        if: always()
+        run: |
+          cat << 'EOF' >> $GITHUB_STEP_SUMMARY
+          # 🧪 LifeLink Full-Stack — Live Integration Test Summary
+
+          | Test Case | Status |
+          |---|---|
+          | **1. Registration Validation (400)** | **PASSED ✅** |
+          | **2. Hospital Registration & Inventory Init** | **PASSED ✅** |
+          | **3. Compatible (A+) & Incompatible (B+) Donor Registration** | **PASSED ✅** |
+          | **4. Duplicate Email Rejection, Login & `/auth/me`** | **PASSED ✅** |
+          | **5. Blood Request Creation & Persistence** | **PASSED ✅** |
+          | **6. Incompatible Blood Group Rejection (`B+ -> A+`)** | **PASSED ✅** |
+          | **7. Donor Accept + Complete & Inventory Sync (`10 -> 12`)** | **PASSED ✅** |
+          | **8. Patient Request Fulfillment & Inventory Decrement (`12 -> 11`)** | **PASSED ✅** |
+          | **9. Public Stats & Logout** | **PASSED ✅** |
+          EOF

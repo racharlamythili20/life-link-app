@@ -7,7 +7,7 @@ module.exports = (err, req, res, next) => {
   // Mongoose validation error
   if (err.name === 'ValidationError') {
     const errors = Object.values(err.errors).map(e => e.message);
-    return res.status(400).json({ error: 'Validation failed', details: errors });
+    return res.status(400).json({ error: errors.join(', ') || 'Validation failed', details: errors });
   }
 
   // Mongoose duplicate key

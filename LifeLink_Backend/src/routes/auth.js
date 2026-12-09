@@ -7,7 +7,7 @@ router.post('/register', ctrl.register);
 router.post('/login', ctrl.login);
 router.post('/supabase', ctrl.supabaseAuth);
 router.post('/oauth', ctrl.supabaseAuth);
-router.post('/firebase', ctrl.supabaseAuth || ctrl.firebaseAuth);
+router.post('/google', ctrl.supabaseAuth);
 router.post('/forgot-password', ctrl.forgotPassword);
 router.post('/reset-password', ctrl.resetPassword);
 router.get('/verify-email/:token', ctrl.verifyEmail);

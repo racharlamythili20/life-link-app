@@ -1,49 +1,17 @@
-const admin = require('firebase-admin');
+// src/utils/fcm.js — Notification delivery via Supabase Realtime / Socket.IO (Firebase removed)
+const logger = require('./logger');
 
-const sendPushNotification = async (fcmToken, title, body, data = {}) => {
-  if (!fcmToken || !admin.apps.length) return;
-
-  try {
-    const message = {
-      notification: {
-        title,
-        body
-      },
-      data: {
-        ...data,
-        click_action: 'FLUTTER_NOTIFICATION_CLICK' // example action
-      },
-      token: fcmToken
-    };
-
-    const response = await admin.messaging().send(message);
-    console.log('Successfully sent message:', response);
-  } catch (error) {
-    console.error('Error sending message:', error);
-  }
+const sendPushNotification = async (tokens, title, body, data = {}) => {
+  if (!tokens) return;
+  logger.debug(`Push notification queued (Supabase Realtime mode): ${title}`);
 };
 
-const sendMulticastPushNotification = async (fcmTokens, title, body, data = {}) => {
-  if (!fcmTokens || fcmTokens.length === 0 || !admin.apps.length) return;
-
-  try {
-    const message = {
-      notification: {
-        title,
-        body
-      },
-      data,
-      tokens: fcmTokens
-    };
-
-    const response = await admin.messaging().sendEachForMulticast(message);
-    console.log(response.successCount + ' messages were sent successfully');
-  } catch (error) {
-    console.error('Error sending multicast message:', error);
-  }
+const sendMulticastPushNotification = async (tokens, title, body, data = {}) => {
+  if (!tokens || tokens.length === 0) return;
+  logger.debug(`Multicast notification queued for ${tokens.length} targets: ${title}`);
 };
 
 module.exports = {
   sendPushNotification,
-  sendMulticastPushNotification
+  sendMulticastPushNotification,
 };

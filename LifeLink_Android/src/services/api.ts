@@ -1,8 +1,10 @@
 // src/services/api.ts
 import axios from 'axios';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { resolveBackendUrl } from '../utils/network';
 
-const API_URL = process.env.EXPO_PUBLIC_API_URL || 'https://lifelink-backend-avuk.onrender.com/api';
+const RAW_API_URL = process.env.EXPO_PUBLIC_API_URL || 'http://localhost:5000/api';
+const API_URL = resolveBackendUrl(RAW_API_URL);
 
 const api = axios.create({
   baseURL: API_URL,

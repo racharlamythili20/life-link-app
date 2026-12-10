@@ -1,5 +1,5 @@
 // src/screens/LoginScreen.tsx
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View, Text, TextInput, TouchableOpacity, StyleSheet,
   KeyboardAvoidingView, Platform, ScrollView, ActivityIndicator, Alert
@@ -7,19 +7,41 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useAuthStore } from '../store/authStore';
+import { useSocketStore } from '../store/socketStore';
+import { getSavedServerBaseUrl, setSavedServerBaseUrl } from '../utils/network';
 
 export default function LoginScreen({ navigation }: any) {
   const { login, isLoading } = useAuthStore();
+  const { connect } = useSocketStore();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPass, setShowPass] = useState(false);
+  const [showServerCfg, setShowServerCfg] = useState(false);
+  const [serverUrl, setServerUrl] = useState('http://172.25.109.69:5000');
+
+  useEffect(() => {
+    getSavedServerBaseUrl().then(setServerUrl).catch(() => {});
+  }, []);
+
+  const handleSaveServerUrl = async () => {
+    if (!serverUrl.trim().startsWith('http')) {
+      return Alert.alert('Invalid URL', 'Server URL must start with http:// or https://');
+    }
+    const saved = await setSavedServerBaseUrl(serverUrl);
+    setServerUrl(saved);
+    connect();
+    setShowServerCfg(false);
+    Alert.alert('Saved', `Backend connected to:\n${saved}`);
+  };
 
   const handleLogin = async () => {
-    if (!email || !password) return Alert.alert('Error', 'Please fill all fields');
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail || !password) return Alert.alert('Error', 'Please enter email and password');
     try {
-      await login(email, password);
+      await login(cleanEmail, password);
     } catch (err: any) {
-      Alert.alert('Login Failed', err.response?.data?.error || err.message || 'Invalid credentials');
+      const msg = err.response?.data?.error || (err.message?.includes('Network') ? `Cannot reach server at ${serverUrl}. Check Wi-Fi or Server URL below.` : err.message) || 'Invalid credentials';
+      Alert.alert('Login Failed', msg);
     }
   };
 
@@ -58,7 +80,7 @@ export default function LoginScreen({ navigation }: any) {
                     value={password} onChangeText={setPassword}
                     placeholder="••••••••" placeholderTextColor="#4b5563"
                     secureTextEntry={!showPass}
-                    style={[styles.input, { flex: 1, marginBottom: 0 }]}
+                    style={[styles.input, { flex: 1, marginBottom: 0, borderWidth: 0, backgroundColor: 'transparent' }]}
                   />
                   <TouchableOpacity onPress={() => setShowPass(!showPass)} style={styles.eyeBtn}>
                     <Text style={{ fontSize: 18 }}>{showPass ? '🙈' : '👁'}</Text>
@@ -66,9 +88,26 @@ export default function LoginScreen({ navigation }: any) {
                 </View>
               </View>
 
-              <TouchableOpacity onPress={() => {}} style={styles.forgotBtn}>
-                <Text style={styles.forgotText}>Forgot password?</Text>
+              <TouchableOpacity onPress={() => setShowServerCfg(s => !s)} style={styles.forgotBtn}>
+                <Text style={styles.forgotText}>⚙️ Server URL ({serverUrl.replace(/^https?:\/\//, '')})</Text>
               </TouchableOpacity>
+
+              {showServerCfg && (
+                <View style={styles.serverBox}>
+                  <Text style={styles.label}>Backend Server URL</Text>
+                  <TextInput
+                    value={serverUrl}
+                    onChangeText={setServerUrl}
+                    placeholder="http://172.25.109.69:5000"
+                    placeholderTextColor="#4b5563"
+                    autoCapitalize="none"
+                    style={[styles.input, { marginBottom: 8 }]}
+                  />
+                  <TouchableOpacity onPress={handleSaveServerUrl} style={styles.saveServerBtn}>
+                    <Text style={styles.saveServerText}>Save Server URL</Text>
+                  </TouchableOpacity>
+                </View>
+              )}
 
               <TouchableOpacity onPress={handleLogin} disabled={isLoading} activeOpacity={0.9}>
                 <LinearGradient colors={['#dc2626', '#7f1d1d']} style={styles.submitBtn}>
@@ -107,8 +146,11 @@ const styles = StyleSheet.create({
   input: { backgroundColor: 'rgba(255,255,255,0.06)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)', borderRadius: 12, paddingHorizontal: 16, paddingVertical: 14, color: '#f1f5f9', fontSize: 15, marginBottom: 0 },
   passContainer: { flexDirection: 'row', alignItems: 'center', backgroundColor: 'rgba(255,255,255,0.06)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)', borderRadius: 12, paddingRight: 8 },
   eyeBtn: { padding: 10 },
-  forgotBtn: { alignSelf: 'flex-end', marginBottom: 20, marginTop: -4 },
-  forgotText: { color: '#ef4444', fontSize: 13 },
+  forgotBtn: { alignSelf: 'flex-end', marginBottom: 16, marginTop: -4 },
+  forgotText: { color: '#94a3b8', fontSize: 12 },
+  serverBox: { backgroundColor: 'rgba(0,0,0,0.35)', padding: 12, borderRadius: 12, borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)', marginBottom: 16 },
+  saveServerBtn: { backgroundColor: 'rgba(59,130,246,0.2)', borderColor: 'rgba(59,130,246,0.5)', borderWidth: 1, paddingVertical: 10, borderRadius: 10, alignItems: 'center' },
+  saveServerText: { color: '#60a5fa', fontWeight: '700', fontSize: 13 },
   submitBtn: { borderRadius: 14, padding: 18, alignItems: 'center' },
   submitText: { color: 'white', fontWeight: '800', fontSize: 16 },
   footer: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center' },

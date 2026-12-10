@@ -90,6 +90,11 @@ exports.updateProfile = async (req, res, next) => {
       { new: true, runValidators: true }
     );
 
+    try {
+      const io = getIO();
+      io.to(`user:${user._id}`).emit('user_profile_updated', { user: user.toSafeObject() });
+    } catch {}
+
     res.json({ user: user.toSafeObject() });
   } catch (err) {
     next(err);
@@ -108,6 +113,9 @@ exports.toggleAvailability = async (req, res, next) => {
     io.emit('donor_availability_update', {
       donorId: user._id,
       isAvailable: user.isAvailable,
+    });
+    io.to(`user:${user._id}`).emit('user_profile_updated', {
+      user: user.toSafeObject(),
     });
 
     res.json({
@@ -263,6 +271,9 @@ exports.redeemPoints = async (req, res, next) => {
       io.to(`user:${donor._id}`).emit('points_updated', {
         rewardPoints: donor.rewardPoints,
         redemptions: donor.redemptions,
+      });
+      io.to(`user:${donor._id}`).emit('user_profile_updated', {
+        user: donor.toSafeObject(),
       });
       io.to(`user:${hospital._id}`).emit('notification_created', {
         message: `New treatment discount applied by donor ${donor.name} for ${treatmentName}`,

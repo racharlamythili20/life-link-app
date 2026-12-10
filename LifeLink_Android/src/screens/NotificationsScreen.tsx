@@ -6,6 +6,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import api from '../services/api';
+import { useSocketStore } from '../store/socketStore';
 
 interface NotifItem {
   _id: string;
@@ -19,16 +20,28 @@ interface NotifItem {
 
 const NOTIF_ICONS: Record<string, string> = {
   emergency: '🚨',
+  emergency_request: '🚨',
   request_accepted: '✅',
+  request_fulfilled: '🩸',
   badge: '🏅',
+  badge_earned: '🏅',
+  hospital_alert: '🏥',
+  blood_shortage: '⚠️',
+  chat_message: '💬',
   system: '📢',
   reminder: '⏰',
+  donation_reminder: '⏰',
 };
 
 const NOTIF_COLORS: Record<string, string> = {
   emergency: '#ef4444',
+  emergency_request: '#ef4444',
   request_accepted: '#22c55e',
+  request_fulfilled: '#22c55e',
   badge: '#f59e0b',
+  badge_earned: '#f59e0b',
+  hospital_alert: '#f97316',
+  blood_shortage: '#ef4444',
   system: '#3b82f6',
   reminder: '#8b5cf6',
 };
@@ -37,14 +50,29 @@ export default function NotificationsScreen({ navigation }: any) {
   const [notifications, setNotifications] = useState<NotifItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [unreadCount, setUnreadCount] = useState(0);
+  const { socket } = useSocketStore();
 
   useEffect(() => { fetchNotifications(); }, []);
+  useEffect(() => {
+    if (!socket) return;
+    socket.on('new_emergency_request', fetchNotifications);
+    socket.on('request_accepted', fetchNotifications);
+    socket.on('request_fulfilled', fetchNotifications);
+    socket.on('notification_created', fetchNotifications);
+    return () => {
+      socket.off('new_emergency_request', fetchNotifications);
+      socket.off('request_accepted', fetchNotifications);
+      socket.off('request_fulfilled', fetchNotifications);
+      socket.off('notification_created', fetchNotifications);
+    };
+  }, [socket]);
 
   const fetchNotifications = async () => {
     try {
       const { data } = await api.get('/notifications');
-      setNotifications(data.notifications || []);
-      setUnreadCount(data.notifications?.filter((n: NotifItem) => !n.read).length || 0);
+      const items = (data.notifications || []).map((n: any) => ({ ...n, read: n.isRead ?? n.read ?? false }));
+      setNotifications(items);
+      setUnreadCount(items.filter((n: NotifItem) => !n.read).length || 0);
     } catch {
       setNotifications([]);
     } finally {
@@ -54,7 +82,7 @@ export default function NotificationsScreen({ navigation }: any) {
 
   const markAllRead = async () => {
     try {
-      await api.put('/notifications/mark-all-read');
+      await api.put('/notifications/read-all');
       setNotifications(prev => prev.map(n => ({ ...n, read: true })));
       setUnreadCount(0);
     } catch {}

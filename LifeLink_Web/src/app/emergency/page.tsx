@@ -41,6 +41,8 @@ export default function EmergencyPage() {
   const [donorsNotified, setDonorsNotified] = useState(0);
   const [location, setLocation] = useState<{ lat: number; lng: number; address: string } | null>(null);
   const [gettingLocation, setGettingLocation] = useState(false);
+  const [manualMode, setManualMode] = useState(false);
+  const [manualAddress, setManualAddress] = useState('');
 
   const [form, setForm] = useState({
     patientName: '', contactNumber: '', bloodGroup: '', unitsRequired: '1',
@@ -91,6 +93,11 @@ export default function EmergencyPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!user) {
+      toast.error('Please sign in first to send an emergency request');
+      router.push('/login');
+      return;
+    }
     if (!location) return toast.error('Please set hospital location');
     if (!form.bloodGroup) return toast.error('Please select blood group');
 
@@ -111,7 +118,7 @@ export default function EmergencyPage() {
       setSubmitted(true);
       toast.success(`Emergency request sent to ${data.donorsNotified} donors!`);
     } catch (err: any) {
-      toast.error(err.response?.data?.error || 'Failed to submit request');
+      toast.error(err.response?.data?.details?.join(', ') || err.response?.data?.error || err.message || 'Failed to submit request');
     } finally {
       setSubmitting(false);
     }
@@ -316,12 +323,43 @@ export default function EmergencyPage() {
               </motion.div>
             )}
 
-            {!location && (
+            {!location && !manualMode && (
               <p className="text-slate-500 text-sm">Or{' '}
-                <button type="button" className="text-blue-400 hover:underline" onClick={() => toast('Manual location entry coming soon')}>
+                <button type="button" className="text-blue-400 hover:underline" onClick={() => setManualMode(true)}>
                   enter location manually
                 </button>
               </p>
+            )}
+
+            {manualMode && (
+              <div className="mt-3 flex gap-2">
+                <input
+                  value={manualAddress}
+                  onChange={e => setManualAddress(e.target.value)}
+                  placeholder="Enter hospital area / city (e.g., T Nagar, Chennai)"
+                  className="flex-1 bg-white/5 border border-white/10 rounded-xl px-4 py-2.5 text-white text-sm placeholder-slate-500 focus:outline-none focus:border-red-500/50"
+                />
+                <button
+                  type="button"
+                  onClick={async () => {
+                    if (!manualAddress.trim()) return toast.error('Enter an address or city');
+                    let lat = 0, lng = 0;
+                    try {
+                      const res = await fetch(`https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(manualAddress)}&format=json&limit=1`);
+                      const arr = await res.json();
+                      if (arr?.[0]) {
+                        lat = parseFloat(arr[0].lat);
+                        lng = parseFloat(arr[0].lon);
+                      }
+                    } catch {}
+                    setLocation({ lat, lng, address: manualAddress.trim() });
+                    setManualMode(false);
+                  }}
+                  className="px-4 py-2.5 rounded-xl bg-red-600 text-white text-sm font-semibold hover:bg-red-700"
+                >
+                  Set
+                </button>
+              </div>
             )}
           </motion.div>
 

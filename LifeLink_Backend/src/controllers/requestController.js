@@ -44,56 +44,81 @@ exports.createRequest = async (req, res, next) => {
       }
     }
 
+    const normalizedLocation = (location && Array.isArray(location.coordinates) && location.coordinates.length === 2)
+      ? { type: 'Point', coordinates: [Number(location.coordinates[0]) || 0, Number(location.coordinates[1]) || 0], address: location.address || '' }
+      : { type: 'Point', coordinates: [0, 0], address: location?.address || '' };
+
+    // Keep sender's own coordinates updated for future proximity matching
+    if (normalizedLocation.coordinates[0] !== 0 || normalizedLocation.coordinates[1] !== 0) {
+      await User.findByIdAndUpdate(req.user.id, {
+        'location.coordinates': normalizedLocation.coordinates,
+        ...(normalizedLocation.address ? { 'location.address': normalizedLocation.address } : {}),
+      }).catch(() => {});
+    }
+
     const request = await BloodRequest.create({
       requestedBy: req.user.id,
       hospital: targetHospitalId,
       patientName, patientAge, contactNumber, bloodGroup,
-      unitsRequired, hospitalName, location, priority: priority || 'medium',
+      unitsRequired, hospitalName, location: normalizedLocation, priority: priority || 'medium',
       medicalReason, isEmergency: isEmergency || false, requiredBy,
       urgencyScore, fraudScore,
     });
 
-    // Find nearby donors and broadcast
-    const searchRadius = isEmergency ? 20 : 10; // km
-    const nearbyDonors = await User.find({
-      role: 'donor',
-      bloodGroup: getCompatibleGroups(bloodGroup),
-      isAvailable: true,
+    // Find nearby accounts (donors, receivers, hospitals) within radius + unlocated active accounts
+    const searchRadius = isEmergency ? 50 : 25; // km
+    const hasCoords = normalizedLocation.coordinates[0] !== 0 || normalizedLocation.coordinates[1] !== 0;
+
+    let geoAccounts = [];
+    if (hasCoords) {
+      geoAccounts = await User.find({
+        _id: { $ne: req.user.id },
+        role: { $in: ['donor', 'receiver', 'hospital'] },
+        isActive: true,
+        isBlocked: false,
+        location: {
+          $nearSphere: {
+            $geometry: {
+              type: 'Point',
+              coordinates: normalizedLocation.coordinates,
+            },
+            $maxDistance: searchRadius * 1000,
+          },
+        },
+      }).limit(50).select('_id fcmTokens name role bloodGroup');
+    }
+
+    // Also include active accounts without GPS coordinates yet so no user misses nearby alerts
+    const unlocatedAccounts = await User.find({
+      _id: { $ne: req.user.id },
+      role: { $in: ['donor', 'receiver', 'hospital'] },
       isActive: true,
       isBlocked: false,
-      location: {
-        $nearSphere: {
-          $geometry: {
-            type: 'Point',
-            coordinates: location.coordinates,
-          },
-          $maxDistance: searchRadius * 1000, // meters
-        },
-      },
-    }).limit(50).select('_id fcmTokens name');
+      $or: [
+        { 'location.coordinates': [0, 0] },
+        { 'location.coordinates': { $exists: false } },
+      ],
+    }).limit(50).select('_id fcmTokens name role bloodGroup');
 
-    // Notify donors via Socket.IO
+    const accountMap = new Map();
+    [...geoAccounts, ...unlocatedAccounts].forEach(u => accountMap.set(u._id.toString(), u));
+    const nearbyDonors = Array.from(accountMap.values());
+
+    // Notify all nearby accounts via Socket.IO
     const io = getIO();
-    nearbyDonors.forEach(donor => {
-      io.to(`user:${donor._id}`).emit('new_emergency_request', {
-        request: {
-          _id: request._id,
-          bloodGroup,
-          unitsRequired,
-          hospitalName,
-          priority: request.priority,
-          urgencyScore,
-          location: request.location,
-          isEmergency,
-        },
+    const requestPayload = { ...request.toJSON(), requestedBy: req.user };
+    nearbyDonors.forEach(account => {
+      io.to(`user:${account._id}`).emit('new_emergency_request', {
+        request: requestPayload,
         distance: 'Nearby',
       });
     });
 
-    // Broadcast to all connected clients in the area
+    // Broadcast to all connected clients (Web + Mobile) for real-time feed sync
+    io.emit('new_request', { request: requestPayload });
     io.emit('request_feed_update', {
       type: 'new',
-      request: { ...request.toJSON(), requestedBy: req.user },
+      request: requestPayload,
     });
 
     // Send FCM push notifications
@@ -507,6 +532,9 @@ exports.completeDonation = async (req, res, next) => {
           totalDonations: donor.totalDonations,
           badges: donor.badges
         });
+        io.to(`user:${donor._id}`).emit('user_profile_updated', {
+          user: donor.toSafeObject()
+        });
       }
     }
 
@@ -672,27 +700,7 @@ exports.fulfillRequest = async (req, res, next) => {
   }
 };
 
-// ─── Stats ────────────────────────────────────────────────
-exports.getStats = async (req, res, next) => {
-  try {
-    const [total, active, fulfilled, emergency] = await Promise.all([
-      BloodRequest.countDocuments(),
-      BloodRequest.countDocuments({ status: 'active' }),
-      BloodRequest.countDocuments({ status: 'fulfilled' }),
-      BloodRequest.countDocuments({ isEmergency: true, status: 'active' }),
-    ]);
-
-    const byBloodGroup = await BloodRequest.aggregate([
-      { $match: { status: 'active' } },
-      { $group: { _id: '$bloodGroup', count: { $sum: 1 } } },
-      { $sort: { count: -1 } },
-    ]);
-
-    res.json({ total, active, fulfilled, emergency, byBloodGroup });
-  } catch (err) {
-    next(err);
-  }
-};
+// Stats endpoint defined above
 
 // ─── Helpers ──────────────────────────────────────────────
 function getCompatibleGroups(bloodGroup) {

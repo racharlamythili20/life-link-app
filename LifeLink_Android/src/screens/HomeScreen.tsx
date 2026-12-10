@@ -64,8 +64,13 @@ export default function HomeScreen({ navigation }: any) {
 
   const fetchStats = async () => {
     try {
-      const { data } = await api.get('/requests/stats');
+      const [statsRes, meRes] = await Promise.all([
+        api.get('/requests/stats'),
+        api.get('/auth/me').catch(() => null),
+      ]);
+      const data = statsRes.data;
       setStats({ active: data.active || 0, fulfilled: data.fulfilled || 0, donors: data.totalDonors || data.total || 0 });
+      if (meRes?.data?.user) updateUser(meRes.data.user);
     } catch {}
 
     // Fetch live requests from other accounts!
@@ -87,8 +92,15 @@ export default function HomeScreen({ navigation }: any) {
     if (!socket) return;
 
     socket.on('new_request', fetchStats);
+    socket.on('new_emergency_request', fetchStats);
+    socket.on('request_feed_update', fetchStats);
     socket.on('request_accepted', fetchStats);
     socket.on('request_fulfilled', fetchStats);
+    socket.on('request_cancelled', fetchStats);
+    socket.on('user_profile_updated', (data: any) => {
+      if (data?.user) updateUser(data.user);
+      fetchStats();
+    });
     socket.on('donor_reward_update', (data: any) => {
       fetchStats();
       if (data?.rewardPoints !== undefined && user) {
@@ -98,8 +110,12 @@ export default function HomeScreen({ navigation }: any) {
 
     return () => {
       socket.off('new_request', fetchStats);
+      socket.off('new_emergency_request', fetchStats);
+      socket.off('request_feed_update', fetchStats);
       socket.off('request_accepted', fetchStats);
       socket.off('request_fulfilled', fetchStats);
+      socket.off('request_cancelled', fetchStats);
+      socket.off('user_profile_updated');
       socket.off('donor_reward_update');
     };
   }, [socket]);

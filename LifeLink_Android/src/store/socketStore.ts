@@ -3,16 +3,15 @@ import { create } from 'zustand';
 import { io, Socket } from 'socket.io-client';
 import { Alert } from 'react-native';
 import * as Notifications from 'expo-notifications';
-import { resolveBackendUrl } from '../utils/network';
-
-const SOCKET_URL = resolveBackendUrl(process.env.EXPO_PUBLIC_SOCKET_URL || 'http://localhost:5000');
+import { getSavedServerBaseUrl } from '../utils/network';
+import { useAuthStore } from './authStore';
 
 interface SocketState {
   socket: Socket | null;
   isConnected: boolean;
   activeRequests: any[];
   donorLocations: Record<string, any>;
-  connect: (token?: string) => void;
+  connect: (token?: string) => Promise<void>;
   disconnect: () => void;
   updateLocation: (lat: number, lng: number) => void;
 }
@@ -23,11 +22,13 @@ export const useSocketStore = create<SocketState>((set, get) => ({
   activeRequests: [],
   donorLocations: {},
 
-  connect: (token) => {
+  connect: async (token) => {
     const currentSocket = get().socket;
     const prevToken = (get() as any)._lastToken;
+    const socketUrl = await getSavedServerBaseUrl();
+    const prevUrl = (get() as any)._lastUrl;
 
-    if (currentSocket?.connected && prevToken === token) {
+    if (currentSocket?.connected && prevToken === token && prevUrl === socketUrl) {
       return;
     }
 
@@ -35,13 +36,13 @@ export const useSocketStore = create<SocketState>((set, get) => ({
       currentSocket.disconnect();
     }
 
-    const socket = io(SOCKET_URL, {
+    const socket = io(socketUrl, {
       auth: { token },
       reconnection: true,
       reconnectionDelay: 2000,
     });
 
-    (set as any)({ _lastToken: token });
+    (set as any)({ _lastToken: token, _lastUrl: socketUrl });
 
     socket.on('connect', () => {
       set({ isConnected: true });
@@ -59,8 +60,41 @@ export const useSocketStore = create<SocketState>((set, get) => ({
 
     socket.on('disconnect', () => set({ isConnected: false }));
 
+    // ─── Same-Account Real-Time Profile Sync ─────────────
+    socket.on('user_profile_updated', (data) => {
+      if (data?.user) {
+        useAuthStore.getState().updateUser(data.user);
+      }
+    });
+
+    socket.on('donor_reward_update', (data) => {
+      if (data) {
+        useAuthStore.getState().updateUser({
+          ...(data.rewardPoints !== undefined ? { rewardPoints: data.rewardPoints } : {}),
+          ...(data.totalDonations !== undefined ? { totalDonations: data.totalDonations } : {}),
+          ...(data.badges !== undefined ? { badges: data.badges } : {}),
+        });
+      }
+    });
+
+    socket.on('points_updated', (data) => {
+      if (data) {
+        useAuthStore.getState().updateUser({
+          ...(data.rewardPoints !== undefined ? { rewardPoints: data.rewardPoints } : {}),
+          ...(data.redemptions !== undefined ? { redemptions: data.redemptions } : {}),
+        });
+      }
+    });
+
+    socket.on('donor_availability_update', ({ donorId, isAvailable }) => {
+      const cur = useAuthStore.getState().user;
+      if (cur && cur._id === donorId?.toString()) {
+        useAuthStore.getState().updateUser({ isAvailable });
+      }
+    });
+
     const handleNewReq = async (data: any) => {
-      const request = data.request || data;
+      const request = data?.request || data;
       if (!request?._id) return;
       set(state => ({
         activeRequests: [request, ...state.activeRequests.filter(r => r._id !== request._id).slice(0, 49)]
@@ -86,7 +120,17 @@ export const useSocketStore = create<SocketState>((set, get) => ({
     socket.on('request_feed_update', (data) => {
       if (data.type === 'new' && data.request) {
         handleNewReq(data.request);
+      } else if (data.type === 'cancelled' || data.type === 'fulfilled') {
+        set(state => ({
+          activeRequests: state.activeRequests.filter(r => r._id !== data.requestId),
+        }));
       }
+    });
+
+    socket.on('request_cancelled', ({ requestId }) => {
+      set(state => ({
+        activeRequests: state.activeRequests.filter(r => r._id !== requestId),
+      }));
     });
 
     socket.on('donor_location_update', (data) => {

@@ -29,7 +29,7 @@ const initializeSocket = (server) => {
         return next();
       }
 
-      const decoded = jwt.verify(token, process.env.JWT_SECRET);
+      const decoded = jwt.verify(token, process.env.JWT_SECRET || 'lifelink_default_secret_key_change_in_production');
       const user = await User.findById(decoded.id).select('name role bloodGroup location');
       socket.user = user;
       next();

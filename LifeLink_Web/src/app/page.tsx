@@ -121,34 +121,47 @@ function FeedItem({ item, index }: { item: any; index: number }) {
 }
 
 export default function LandingPage() {
-  const { activeRequests } = useSocketStore();
+  const { activeRequests, socket } = useSocketStore();
   const [stats, setStats] = useState({ donors: 0, requests: 0, lives: 0, hospitals: 0 });
+  const [dbRequests, setDbRequests] = useState<any[]>([]);
   const { scrollYProgress } = useScroll();
   const heroOpacity = useTransform(scrollYProgress, [0, 0.3], [1, 0]);
   const heroY = useTransform(scrollYProgress, [0, 0.3], [0, -80]);
 
-  // Fallback demo feed
-  const demoRequests = [
-    { bloodGroup: 'O+', hospitalName: 'Apollo Hospital', unitsRequired: 3, priority: 'critical', location: { address: 'Chennai, TN' } },
-    { bloodGroup: 'AB-', hospitalName: 'AIIMS Delhi', unitsRequired: 2, priority: 'high', location: { address: 'New Delhi' } },
-    { bloodGroup: 'B+', hospitalName: 'Fortis Hospital', unitsRequired: 4, priority: 'medium', location: { address: 'Mumbai, MH' } },
-    { bloodGroup: 'A+', hospitalName: 'Manipal Hospital', unitsRequired: 1, priority: 'high', location: { address: 'Bangalore, KA' } },
-  ];
-
-  const feedItems = activeRequests.length > 0 ? activeRequests.slice(0, 4) : demoRequests;
-
-  useEffect(() => {
+  const loadLiveLandingData = () => {
     api.get('/requests/stats').then(({ data }) => {
       setStats({
-        donors: data.total || 12847,
-        requests: data.active || 342,
-        lives: data.fulfilled || 9621,
-        hospitals: 156,
+        donors: data.totalDonors ?? 0,
+        requests: data.active ?? 0,
+        lives: data.fulfilled ?? 0,
+        hospitals: data.totalHospitals ?? 0,
       });
-    }).catch(() => {
-      setStats({ donors: 12847, requests: 342, lives: 9621, hospitals: 156 });
-    });
+    }).catch(() => {});
+
+    api.get('/requests?status=active&limit=4').then(({ data }) => {
+      setDbRequests(data.requests || []);
+    }).catch(() => {});
+  };
+
+  useEffect(() => {
+    loadLiveLandingData();
   }, []);
+
+  useEffect(() => {
+    if (!socket) return;
+    socket.on('new_request', loadLiveLandingData);
+    socket.on('request_feed_update', loadLiveLandingData);
+    socket.on('request_fulfilled', loadLiveLandingData);
+    socket.on('request_cancelled', loadLiveLandingData);
+    return () => {
+      socket.off('new_request', loadLiveLandingData);
+      socket.off('request_feed_update', loadLiveLandingData);
+      socket.off('request_fulfilled', loadLiveLandingData);
+      socket.off('request_cancelled', loadLiveLandingData);
+    };
+  }, [socket]);
+
+  const feedItems = activeRequests.length > 0 ? activeRequests.slice(0, 4) : dbRequests.slice(0, 4);
 
   const features = [
     { icon: Zap, title: 'Real-Time Matching', desc: 'AI-powered donor matching within seconds of an emergency request', color: 'text-yellow-400' },
@@ -287,9 +300,15 @@ export default function LandingPage() {
             </div>
 
             <AnimatePresence mode="popLayout">
-              {feedItems.map((item, i) => (
-                <FeedItem key={i} item={item} index={i} />
-              ))}
+              {feedItems.length === 0 ? (
+                <div className="glass-card p-6 text-center text-slate-400 text-sm">
+                  No active emergency requests right now. Real-time alerts will appear here automatically.
+                </div>
+              ) : (
+                feedItems.map((item, i) => (
+                  <FeedItem key={item._id || i} item={item} index={i} />
+                ))
+              )}
             </AnimatePresence>
 
             <Link href="/emergency" className="block w-full btn-emergency text-center mt-6">
@@ -317,10 +336,10 @@ export default function LandingPage() {
 
           <div className="grid grid-cols-2 md:grid-cols-4 gap-6">
             {[
-              { label: 'Active Donors', value: 12847, suffix: '+' },
-              { label: 'Lives Saved', value: 9621, suffix: '+' },
-              { label: 'Hospitals', value: 156, suffix: '' },
-              { label: 'Cities Covered', value: 48, suffix: '' },
+              { label: 'Registered Donors', value: stats.donors, suffix: '' },
+              { label: 'Lives Saved', value: stats.lives, suffix: '' },
+              { label: 'Hospitals', value: stats.hospitals, suffix: '' },
+              { label: 'Active Requests', value: stats.requests, suffix: '' },
             ].map(({ label, value, suffix }) => (
               <motion.div
                 key={label}

@@ -1,8 +1,8 @@
 // src/screens/EmergencyScreen.tsx
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity,
-  TextInput, Alert, ActivityIndicator, Dimensions
+  TextInput, Alert, ActivityIndicator
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -24,11 +24,18 @@ export default function EmergencyScreen({ navigation }: any) {
   const [submitted, setSubmitted] = useState(false);
   const [donorsNotified, setDonorsNotified] = useState(0);
   const [gettingLoc, setGettingLoc] = useState(false);
-  const [location, setLocation] = useState<any>(null);
+  const [location, setLocation] = useState<{ lat: number; lng: number; address: string } | null>(null);
+  const [manualAddress, setManualAddress] = useState('');
   const [form, setForm] = useState({
     patientName: '', contactNumber: '', bloodGroup: '',
     unitsRequired: '1', hospitalName: '', medicalReason: '', priority: 'medium',
   });
+
+  useEffect(() => {
+    if (user?.role === 'hospital') {
+      setForm(p => ({ ...p, hospitalName: user.name || '', contactNumber: (user as any).phone || '' }));
+    }
+  }, [user]);
 
   const update = (k: string, v: string) => setForm(p => ({ ...p, [k]: v }));
 
@@ -36,34 +43,71 @@ export default function EmergencyScreen({ navigation }: any) {
     setGettingLoc(true);
     try {
       const { status } = await Location.requestForegroundPermissionsAsync();
-      if (status !== 'granted') { Alert.alert('Permission denied', 'Location permission required'); setGettingLoc(false); return; }
-      const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High });
-      const [geo] = await Location.reverseGeocodeAsync({ latitude: loc.coords.latitude, longitude: loc.coords.longitude });
-      const address = [geo?.street, geo?.city, geo?.region].filter(Boolean).join(', ');
-      setLocation({ lat: loc.coords.latitude, lng: loc.coords.longitude, address });
-    } catch { Alert.alert('Error', 'Could not get location'); }
-    setGettingLoc(false);
+      if (status !== 'granted') {
+        Alert.alert('Permission Denied', 'You can still enter your hospital/area address manually below.');
+        setGettingLoc(false);
+        return;
+      }
+
+      let lat = 0;
+      let lng = 0;
+      const lastKnown = await Location.getLastKnownPositionAsync().catch(() => null);
+      if (lastKnown?.coords) {
+        lat = lastKnown.coords.latitude;
+        lng = lastKnown.coords.longitude;
+      } else {
+        const locPromise = Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+        const timeoutPromise = new Promise((_, rej) => setTimeout(() => rej(new Error('GPS timed out')), 7000));
+        const loc: any = await Promise.race([locPromise, timeoutPromise]);
+        lat = loc.coords.latitude;
+        lng = loc.coords.longitude;
+      }
+
+      let address = `${lat.toFixed(4)}, ${lng.toFixed(4)}`;
+      try {
+        const geos = await Location.reverseGeocodeAsync({ latitude: lat, longitude: lng });
+        const geo = geos?.[0];
+        const formatted = [geo?.street, geo?.city, geo?.region].filter(Boolean).join(', ');
+        if (formatted) address = formatted;
+      } catch {}
+
+      setLocation({ lat, lng, address });
+      setManualAddress(address);
+    } catch {
+      Alert.alert('GPS Unavailable', 'Could not lock GPS signal indoors. Please type your area/city address below.');
+    } finally {
+      setGettingLoc(false);
+    }
   };
 
   const handleSubmit = async () => {
-    if (!location) return Alert.alert('Location Required', 'Please get your location first');
     if (!form.bloodGroup) return Alert.alert('Blood Group Required', 'Please select a blood group');
-    if (!form.patientName || !form.contactNumber || !form.hospitalName) {
-      return Alert.alert('Required Fields', 'Please fill all required fields');
+    if (!form.patientName.trim() || !form.contactNumber.trim() || !form.hospitalName.trim()) {
+      return Alert.alert('Required Fields', 'Please fill Patient Name, Contact Number, and Hospital Name');
     }
+
+    const finalAddress = (location?.address || manualAddress || form.hospitalName).trim();
+    const coords = location ? [location.lng, location.lat] : [0, 0];
+
     setSubmitting(true);
     try {
       const { data } = await api.post('/requests', {
         ...form,
-        unitsRequired: parseInt(form.unitsRequired),
-        location: { type: 'Point', coordinates: [location.lng, location.lat], address: location.address },
+        patientName: form.patientName.trim(),
+        contactNumber: form.contactNumber.trim(),
+        hospitalName: form.hospitalName.trim(),
+        unitsRequired: parseInt(form.unitsRequired, 10) || 1,
+        location: { type: 'Point', coordinates: coords, address: finalAddress },
         isEmergency: form.priority === 'critical',
       });
       setDonorsNotified(data.donorsNotified || 0);
       setSubmitted(true);
     } catch (err: any) {
-      Alert.alert('Error', err.response?.data?.error || 'Failed to send request');
-    } finally { setSubmitting(false); }
+      const msg = err.response?.data?.details?.join(', ') || err.response?.data?.error || err.message || 'Failed to send request';
+      Alert.alert('Request Failed', msg);
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   if (submitted) {
@@ -72,7 +116,7 @@ export default function EmergencyScreen({ navigation }: any) {
         <Text style={{ fontSize: 80 }}>✅</Text>
         <Text style={styles.successTitle}>REQUEST SENT!</Text>
         <Text style={styles.successSub}>
-          Broadcast to <Text style={{ color: '#ef4444', fontWeight: '800', fontSize: 28 }}>{donorsNotified}</Text> nearby donors
+          Broadcast to <Text style={{ color: '#ef4444', fontWeight: '800', fontSize: 28 }}>{donorsNotified}</Text> nearby accounts
         </Text>
         <View style={styles.successBtns}>
           <TouchableOpacity onPress={() => navigation.navigate('Main')} style={styles.primaryBtn}>
@@ -80,7 +124,7 @@ export default function EmergencyScreen({ navigation }: any) {
               <Text style={styles.btnText}>Go to Dashboard</Text>
             </LinearGradient>
           </TouchableOpacity>
-          <TouchableOpacity onPress={() => { setSubmitted(false); setForm({ patientName: '', contactNumber: '', bloodGroup: '', unitsRequired: '1', hospitalName: '', medicalReason: '', priority: 'medium' }); setLocation(null); }} style={styles.secondaryBtn}>
+          <TouchableOpacity onPress={() => { setSubmitted(false); setForm({ patientName: '', contactNumber: '', bloodGroup: '', unitsRequired: '1', hospitalName: '', medicalReason: '', priority: 'medium' }); setLocation(null); setManualAddress(''); }} style={styles.secondaryBtn}>
             <Text style={styles.secondaryBtnText}>New Request</Text>
           </TouchableOpacity>
         </View>
@@ -168,6 +212,17 @@ export default function EmergencyScreen({ navigation }: any) {
                 <Text style={styles.locSuccessText}>✅ {location.address}</Text>
               </View>
             )}
+            <TextInput
+              value={manualAddress}
+              onChangeText={v => {
+                setManualAddress(v);
+                if (!location) setLocation({ lat: 0, lng: 0, address: v });
+                else setLocation({ ...location, address: v });
+              }}
+              placeholder="Or enter area / city (e.g., T Nagar, Chennai)"
+              placeholderTextColor="#4b5563"
+              style={[styles.input, { marginTop: 10, marginBottom: 0 }]}
+            />
           </View>
 
           {/* Submit */}

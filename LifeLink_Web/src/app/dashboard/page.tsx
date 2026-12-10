@@ -95,15 +95,18 @@ export default function DashboardPage() {
     };
   }, [socket, fetchStats]);
 
-  // Demo chart data
-  const areaData = [
-    { month: 'Aug', requests: 120, fulfilled: 98 },
-    { month: 'Sep', requests: 145, fulfilled: 120 },
-    { month: 'Oct', requests: 189, fulfilled: 155 },
-    { month: 'Nov', requests: 210, fulfilled: 175 },
-    { month: 'Dec', requests: 265, fulfilled: 220 },
-    { month: 'Jan', requests: 342, fulfilled: 198 },
-  ];
+  // Live chart data built from active blood group & request totals
+  const areaData = (stats?.byBloodGroup?.length > 0)
+    ? stats.byBloodGroup.map((b: any) => ({
+        month: b._id,
+        requests: b.count,
+        fulfilled: stats?.fulfilled || 0,
+      }))
+    : [
+        { month: 'Active', requests: stats?.active || 0, fulfilled: 0 },
+        { month: 'Fulfilled', requests: 0, fulfilled: stats?.fulfilled || 0 },
+        { month: 'Emergency', requests: stats?.emergency || 0, fulfilled: 0 },
+      ];
 
   const donorStats = [
     { label: 'Total Donations', value: user?.totalDonations || 0, icon: Droplets, color: 'bg-red-600/20 text-red-400' },
@@ -168,10 +171,10 @@ export default function DashboardPage() {
 
       {/* ── Stats Grid ── */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-5">
-        <StatCard icon={AlertCircle} label="Active Requests" value={stats?.active ?? '—'} color="bg-red-600/20 text-red-400" loading={loading} delta="+12% this week" />
-        <StatCard icon={Activity} label="Fulfilled Today" value={stats?.fulfilled ?? '—'} color="bg-green-600/20 text-green-400" loading={loading} delta="+8% vs yesterday" />
-        <StatCard icon={Users} label="Donors Online" value={stats?.totalDonors ?? '—'} color="bg-blue-600/20 text-blue-400" loading={loading} />
-        <StatCard icon={AlertCircle} label="Emergency Active" value={stats?.emergency ?? '—'} color="bg-orange-600/20 text-orange-400" loading={loading} />
+        <StatCard icon={AlertCircle} label="Active Requests" value={stats?.active ?? 0} color="bg-red-600/20 text-red-400" loading={loading} />
+        <StatCard icon={Activity} label="Fulfilled Requests" value={stats?.fulfilled ?? 0} color="bg-green-600/20 text-green-400" loading={loading} />
+        <StatCard icon={Users} label="Donors Online" value={stats?.totalDonors ?? 0} color="bg-blue-600/20 text-blue-400" loading={loading} />
+        <StatCard icon={AlertCircle} label="Emergency Active" value={stats?.emergency ?? 0} color="bg-orange-600/20 text-orange-400" loading={loading} />
       </div>
 
       {/* ── Donor Personal Stats (for donors) ── */}
@@ -203,7 +206,7 @@ export default function DashboardPage() {
           <div className="flex items-center justify-between mb-6">
             <div>
               <h3 className="font-display font-bold text-lg text-white">Request Activity</h3>
-              <p className="text-slate-500 text-sm mt-0.5">Requests vs fulfilled (6 months)</p>
+              <p className="text-slate-500 text-sm mt-0.5">Live blood demand overview</p>
             </div>
             <div className="live-badge"><span className="live-dot" />Live</div>
           </div>

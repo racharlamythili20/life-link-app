@@ -1,20 +1,24 @@
 // src/services/api.ts
 import axios from 'axios';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { resolveBackendUrl } from '../utils/network';
+import { getSavedServerBaseUrl, getSyncServerBaseUrl, resolveBackendUrl } from '../utils/network';
 
-const RAW_API_URL = process.env.EXPO_PUBLIC_API_URL || 'http://localhost:5000/api';
-const API_URL = resolveBackendUrl(RAW_API_URL);
+const RAW_API_URL = process.env.EXPO_PUBLIC_API_URL || 'http://172.25.109.69:5000/api';
+const INITIAL_API_URL = resolveBackendUrl(RAW_API_URL);
 
 const api = axios.create({
-  baseURL: API_URL,
+  baseURL: INITIAL_API_URL,
   timeout: 15000,
   headers: { 'Content-Type': 'application/json' },
 });
 
+export const getCurrentApiUrl = () => `${getSyncServerBaseUrl()}/api`;
+
 api.interceptors.request.use(async (config) => {
   try {
-    console.log('[API Request]', config.method?.toUpperCase(), 'URL:', (config.baseURL || '') + (config.url || ''), 'Data:', JSON.stringify(config.data));
+    const base = await getSavedServerBaseUrl();
+    config.baseURL = `${base}/api`;
+    console.log('[API Request]', config.method?.toUpperCase(), 'URL:', (config.baseURL || '') + (config.url || ''));
     const stored = await AsyncStorage.getItem('lifelink-auth');
     if (stored) {
       const { state } = JSON.parse(stored);
@@ -28,7 +32,7 @@ api.interceptors.request.use(async (config) => {
 
 api.interceptors.response.use(
   (res) => {
-    console.log('[API Response Success]', res.status, 'URL:', res.config.url, 'Data:', JSON.stringify(res.data));
+    console.log('[API Response Success]', res.status, 'URL:', res.config.url);
     return res;
   },
   async (error) => {
@@ -48,8 +52,8 @@ api.interceptors.response.use(
         if (stored) {
           const { state } = JSON.parse(stored);
           if (state?.refreshToken) {
-            console.log('[API Token Refresh] Attempting refresh...');
-            const { data } = await axios.post(`${API_URL}/auth/refresh`, { refreshToken: state.refreshToken });
+            const base = await getSavedServerBaseUrl();
+            const { data } = await axios.post(`${base}/api/auth/refresh`, { refreshToken: state.refreshToken });
             const updated = JSON.parse(await AsyncStorage.getItem('lifelink-auth') || '{}');
             updated.state.token = data.accessToken;
             updated.state.refreshToken = data.refreshToken;

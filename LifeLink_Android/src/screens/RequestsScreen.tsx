@@ -7,11 +7,13 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import api from '../services/api';
 import { useAuthStore } from '../store/authStore';
+import { useSocketStore } from '../store/socketStore';
 
 import { isDonorCompatible } from '../utils/bloodCompatibility';
 
 export default function RequestsScreen({ navigation }: any) {
   const { user } = useAuthStore();
+  const { socket } = useSocketStore();
   const [requests, setRequests] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -31,6 +33,24 @@ export default function RequestsScreen({ navigation }: any) {
   };
 
   useEffect(() => { fetchRequests(); }, [filter]);
+
+  useEffect(() => {
+    if (!socket) return;
+    socket.on('new_request', fetchRequests);
+    socket.on('new_emergency_request', fetchRequests);
+    socket.on('request_feed_update', fetchRequests);
+    socket.on('request_accepted', fetchRequests);
+    socket.on('request_fulfilled', fetchRequests);
+    socket.on('request_cancelled', fetchRequests);
+    return () => {
+      socket.off('new_request', fetchRequests);
+      socket.off('new_emergency_request', fetchRequests);
+      socket.off('request_feed_update', fetchRequests);
+      socket.off('request_accepted', fetchRequests);
+      socket.off('request_fulfilled', fetchRequests);
+      socket.off('request_cancelled', fetchRequests);
+    };
+  }, [socket, filter]);
 
   const handleAccept = async (id: string) => {
     try {

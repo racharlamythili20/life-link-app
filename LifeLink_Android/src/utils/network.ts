@@ -4,14 +4,17 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 
 export const SERVER_URL_STORAGE_KEY = 'lifelink-server-url';
 
+const REMOTE_DISCOVERY_MANIFEST =
+  'https://raw.githubusercontent.com/racharlamythili20/life-link-app/main/backend-url.json';
+
 const DEFAULT_BASE_URL = (
   process.env.EXPO_PUBLIC_SOCKET_URL ||
-  'https://miss-demonstrated-married-kick.trycloudflare.com'
+  'https://complications-gamecube-hundred-towns.trycloudflare.com'
 ).replace(/\/+$/, '');
 
 const RAW_FALLBACKS = (
   process.env.EXPO_PUBLIC_FALLBACK_URLS ||
-  'http://10.23.68.70:5000,http://172.25.109.69:5000'
+  'http://10.130.59.70:5000,http://10.23.68.70:5000,http://172.25.109.69:5000'
 )
   .split(',')
   .map((u: string) => normalizeBaseUrl(u))
@@ -72,7 +75,10 @@ export function resolveBackendUrl(rawUrl: string): string {
   return rawUrl;
 }
 
-export function getCandidateServerUrls(savedUrl?: string | null): string[] {
+export function getCandidateServerUrls(
+  savedUrl?: string | null,
+  remoteUrls: string[] = []
+): string[] {
   const candidates: string[] = [];
   const pushUnique = (raw?: string | null) => {
     if (!raw) return;
@@ -84,6 +90,8 @@ export function getCandidateServerUrls(savedUrl?: string | null): string[] {
 
   pushUnique(savedUrl);
   pushUnique(cachedOverrideUrl);
+  // Prefer dynamically published live URLs (current LAN/Hotspot IP + tunnel) first
+  remoteUrls.forEach(pushUnique);
   // Prefer direct LAN/Hotspot IP when on same Wi-Fi/Hotspot (sub-10ms latency)
   RAW_FALLBACKS.forEach(pushUnique);
   // Public Cloudflare HTTPS tunnel works across separate networks / mobile data
@@ -92,6 +100,26 @@ export function getCandidateServerUrls(savedUrl?: string | null): string[] {
     pushUnique('http://10.0.2.2:5000');
   }
   return candidates;
+}
+
+async function fetchRemoteCandidateUrls(timeoutMs = 2500): Promise<string[]> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(`${REMOTE_DISCOVERY_MANIFEST}?t=${Date.now()}`, {
+      method: 'GET',
+      headers: { Accept: 'application/json', 'Cache-Control': 'no-cache' },
+      signal: controller.signal,
+    });
+    if (!res.ok) return [];
+    const data = await res.json().catch(() => null);
+    if (!Array.isArray(data?.urls)) return [];
+    return data.urls.filter((u: unknown): u is string => typeof u === 'string' && u.startsWith('http'));
+  } catch {
+    return [];
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export async function probeServerHealth(
@@ -147,7 +175,8 @@ export async function discoverWorkingServerBaseUrl(forceProbe = false): Promise<
       }
     } catch {}
 
-    const candidates = getCandidateServerUrls(saved);
+    const remoteUrls = await fetchRemoteCandidateUrls(2500);
+    const candidates = getCandidateServerUrls(saved, remoteUrls);
     const results = await Promise.all(candidates.map((url) => probeServerHealth(url, 3500)));
     const healthy = results.filter((r) => r.ok);
 

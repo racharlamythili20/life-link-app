@@ -10,7 +10,7 @@ import {
 
 const RAW_API_URL =
   process.env.EXPO_PUBLIC_API_URL ||
-  'https://miss-demonstrated-married-kick.trycloudflare.com/api';
+  'https://complications-gamecube-hundred-towns.trycloudflare.com/api';
 const INITIAL_API_URL = resolveBackendUrl(RAW_API_URL);
 
 const api = axios.create({

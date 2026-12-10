@@ -7,6 +7,8 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useAuthStore } from '../store/authStore';
+import { getSyncServerBaseUrl } from '../utils/network';
+import ServerUrlConfig from '../components/ServerUrlConfig';
 
 const BLOOD_GROUPS = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];
 const ROLES = [
@@ -35,7 +37,13 @@ export default function RegisterScreen({ navigation }: any) {
         email: form.email.trim().toLowerCase(),
       });
     } catch (err: any) {
-      const msg = err.response?.data?.details?.join(', ') || err.response?.data?.error || (err.message?.includes('Network') || err.message?.includes('timeout') ? 'Cannot reach server. Please check internet connection.' : err.message) || 'Please try again';
+      const activeUrl = getSyncServerBaseUrl();
+      const isNet = !err.response || err.message?.includes('Network') || err.message?.includes('timeout');
+      const msg =
+        err.response?.data?.details?.join(', ') ||
+        err.response?.data?.error ||
+        (isNet ? `Cannot reach server (${activeUrl}). Tap ⚙️ below -> Auto-Detect or verify Server URL.` : err.message) ||
+        'Please try again';
       Alert.alert('Registration Failed', msg);
     } finally {
       setSubmitting(false);
@@ -102,7 +110,9 @@ export default function RegisterScreen({ navigation }: any) {
               </View>
             )}
 
-            <TouchableOpacity onPress={handleRegister} disabled={submitting} activeOpacity={0.9} style={{ marginTop: 8 }}>
+            <ServerUrlConfig />
+
+            <TouchableOpacity onPress={handleRegister} disabled={submitting} activeOpacity={0.9} style={{ marginTop: 4 }}>
               <LinearGradient colors={['#dc2626', '#7f1d1d']} style={styles.submitBtn}>
                 {submitting ? <ActivityIndicator color="white" /> : <Text style={styles.submitText}>🩸  Create Account</Text>}
               </LinearGradient>

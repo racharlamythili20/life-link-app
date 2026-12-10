@@ -3,7 +3,11 @@ import { create } from 'zustand';
 import { io, Socket } from 'socket.io-client';
 import { Alert } from 'react-native';
 import * as Notifications from 'expo-notifications';
-import { getSavedServerBaseUrl } from '../utils/network';
+import {
+  discoverWorkingServerBaseUrl,
+  getSavedServerBaseUrl,
+  onServerUrlChanged,
+} from '../utils/network';
 import { useAuthStore } from './authStore';
 
 interface SocketState {
@@ -59,6 +63,25 @@ export const useSocketStore = create<SocketState>((set, get) => ({
     });
 
     socket.on('disconnect', () => set({ isConnected: false }));
+
+    socket.on('connect_error', async () => {
+      set({ isConnected: false });
+      try {
+        const nextUrl = await discoverWorkingServerBaseUrl(true);
+        if (nextUrl && nextUrl !== (get() as any)._lastUrl) {
+          get().connect(token);
+        }
+      } catch {}
+    });
+
+    if (!(get() as any)._unsubUrl) {
+      const unsub = onServerUrlChanged((newUrl) => {
+        if (newUrl && newUrl !== (get() as any)._lastUrl && get().socket) {
+          get().connect((get() as any)._lastToken);
+        }
+      });
+      (set as any)({ _unsubUrl: unsub });
+    }
 
     // ─── Same-Account Real-Time Profile Sync ─────────────
     socket.on('user_profile_updated', (data) => {

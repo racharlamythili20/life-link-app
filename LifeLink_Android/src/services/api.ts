@@ -1,14 +1,21 @@
 // src/services/api.ts
 import axios from 'axios';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { getSavedServerBaseUrl, getSyncServerBaseUrl, resolveBackendUrl } from '../utils/network';
+import {
+  discoverWorkingServerBaseUrl,
+  getSavedServerBaseUrl,
+  getSyncServerBaseUrl,
+  resolveBackendUrl,
+} from '../utils/network';
 
-const RAW_API_URL = process.env.EXPO_PUBLIC_API_URL || 'https://principles-gaming-invalid-vacations.trycloudflare.com/api';
+const RAW_API_URL =
+  process.env.EXPO_PUBLIC_API_URL ||
+  'https://principles-gaming-invalid-vacations.trycloudflare.com/api';
 const INITIAL_API_URL = resolveBackendUrl(RAW_API_URL);
 
 const api = axios.create({
   baseURL: INITIAL_API_URL,
-  timeout: 8000,
+  timeout: 15000,
   headers: { 'Content-Type': 'application/json' },
 });
 
@@ -42,9 +49,23 @@ api.interceptors.response.use(
         url: error.config?.url,
         baseURL: error.config?.baseURL,
         responseData: error.response?.data,
-        message: error.message
+        message: error.message,
       });
     }
+
+    // Auto-failover across candidate LAN/Hotspot and HTTPS tunnel URLs on network/timeout failure
+    if (!error.response && error.config && !error.config._serverRetried) {
+      error.config._serverRetried = true;
+      try {
+        const currentBase = String(error.config.baseURL || '').replace(/\/api\/?$/, '');
+        const discovered = await discoverWorkingServerBaseUrl(true);
+        if (discovered && discovered !== currentBase) {
+          error.config.baseURL = `${discovered}/api`;
+          return api(error.config);
+        }
+      } catch {}
+    }
+
     if (error.response?.status === 401 && !error.config?._retry && !error.config?.url?.endsWith('/auth/logout')) {
       error.config._retry = true;
       try {
@@ -53,8 +74,12 @@ api.interceptors.response.use(
           const { state } = JSON.parse(stored);
           if (state?.refreshToken) {
             const base = await getSavedServerBaseUrl();
-            const { data } = await axios.post(`${base}/api/auth/refresh`, { refreshToken: state.refreshToken }, { timeout: 8000 });
-            const updated = JSON.parse(await AsyncStorage.getItem('lifelink-auth') || '{}');
+            const { data } = await axios.post(
+              `${base}/api/auth/refresh`,
+              { refreshToken: state.refreshToken },
+              { timeout: 15000 }
+            );
+            const updated = JSON.parse((await AsyncStorage.getItem('lifelink-auth')) || '{}');
             updated.state.token = data.accessToken;
             updated.state.refreshToken = data.refreshToken;
             await AsyncStorage.setItem('lifelink-auth', JSON.stringify(updated));

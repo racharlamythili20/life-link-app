@@ -47,7 +47,7 @@ app.use(cors({
       return callback(null, true);
     }
     // Allow any github.io or vercel.app domain
-    if (origin.endsWith('.github.io') || origin.endsWith('.vercel.app')) return callback(null, true);
+    if (origin.endsWith('.github.io') || origin.endsWith('.vercel.app') || origin.endsWith('.trycloudflare.com')) return callback(null, true);
     // Allow explicitly listed origins
     if (allowedOrigins.includes(origin)) return callback(null, true);
     // Block everything else

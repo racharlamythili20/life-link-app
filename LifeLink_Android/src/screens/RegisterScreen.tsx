@@ -16,22 +16,27 @@ const ROLES = [
 ];
 
 export default function RegisterScreen({ navigation }: any) {
-  const { register, isLoading } = useAuthStore();
+  const { register } = useAuthStore();
   const [submitting, setSubmitting] = useState(false);
   const [form, setForm] = useState({ name: '', email: '', password: '', role: 'donor', bloodGroup: '', phone: '' });
   const update = (k: string, v: string) => setForm(p => ({ ...p, [k]: v }));
 
   const handleRegister = async () => {
-    if (submitting || isLoading) return;
-    if (!form.name || !form.email || !form.password) return Alert.alert('Error', 'Fill all required fields');
+    if (submitting) return;
+    if (!form.name.trim() || !form.email.trim() || !form.password) return Alert.alert('Error', 'Fill all required fields');
     if (form.password.length < 8) return Alert.alert('Error', 'Password must be at least 8 characters');
     if (form.role === 'donor' && !form.bloodGroup) return Alert.alert('Error', 'Please select your blood group');
-    
+
     setSubmitting(true);
     try {
-      await register(form);
+      await register({
+        ...form,
+        name: form.name.trim(),
+        email: form.email.trim().toLowerCase(),
+      });
     } catch (err: any) {
-      Alert.alert('Registration Failed', err.response?.data?.details?.join(', ') || err.response?.data?.error || err.message || 'Please try again');
+      const msg = err.response?.data?.details?.join(', ') || err.response?.data?.error || (err.message?.includes('Network') || err.message?.includes('timeout') ? 'Cannot reach server. Please check internet connection.' : err.message) || 'Please try again';
+      Alert.alert('Registration Failed', msg);
     } finally {
       setSubmitting(false);
     }
@@ -97,9 +102,9 @@ export default function RegisterScreen({ navigation }: any) {
               </View>
             )}
 
-            <TouchableOpacity onPress={handleRegister} disabled={isLoading || submitting} activeOpacity={0.9} style={{ marginTop: 8 }}>
+            <TouchableOpacity onPress={handleRegister} disabled={submitting} activeOpacity={0.9} style={{ marginTop: 8 }}>
               <LinearGradient colors={['#dc2626', '#7f1d1d']} style={styles.submitBtn}>
-                {isLoading || submitting ? <ActivityIndicator color="white" /> : <Text style={styles.submitText}>🩸  Create Account</Text>}
+                {submitting ? <ActivityIndicator color="white" /> : <Text style={styles.submitText}>🩸  Create Account</Text>}
               </LinearGradient>
             </TouchableOpacity>
           </View>
@@ -115,7 +120,6 @@ export default function RegisterScreen({ navigation }: any) {
     </LinearGradient>
   );
 }
-
 
 const styles = StyleSheet.create({
   container: { flexGrow: 1, padding: 20 },

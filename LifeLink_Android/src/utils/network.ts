@@ -4,7 +4,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 
 export const SERVER_URL_STORAGE_KEY = 'lifelink-server-url';
 
-const DEFAULT_BASE_URL = (process.env.EXPO_PUBLIC_SOCKET_URL || 'http://172.25.109.69:5000').replace(/\/+$/, '');
+const DEFAULT_BASE_URL = (process.env.EXPO_PUBLIC_SOCKET_URL || 'https://principles-gaming-invalid-vacations.trycloudflare.com').replace(/\/+$/, '');
 
 let cachedOverrideUrl: string | null = null;
 

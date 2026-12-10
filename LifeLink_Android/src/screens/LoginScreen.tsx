@@ -8,16 +8,17 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useAuthStore } from '../store/authStore';
 import { useSocketStore } from '../store/socketStore';
-import { getSavedServerBaseUrl, setSavedServerBaseUrl } from '../utils/network';
+import { getSavedServerBaseUrl, getSyncServerBaseUrl, setSavedServerBaseUrl } from '../utils/network';
 
 export default function LoginScreen({ navigation }: any) {
-  const { login, isLoading } = useAuthStore();
+  const { login } = useAuthStore();
   const { connect } = useSocketStore();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPass, setShowPass] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const [showServerCfg, setShowServerCfg] = useState(false);
-  const [serverUrl, setServerUrl] = useState('http://172.25.109.69:5000');
+  const [serverUrl, setServerUrl] = useState(getSyncServerBaseUrl());
 
   useEffect(() => {
     getSavedServerBaseUrl().then(setServerUrl).catch(() => {});
@@ -35,13 +36,17 @@ export default function LoginScreen({ navigation }: any) {
   };
 
   const handleLogin = async () => {
+    if (submitting) return;
     const cleanEmail = email.trim().toLowerCase();
     if (!cleanEmail || !password) return Alert.alert('Error', 'Please enter email and password');
+    setSubmitting(true);
     try {
       await login(cleanEmail, password);
     } catch (err: any) {
-      const msg = err.response?.data?.error || (err.message?.includes('Network') ? `Cannot reach server at ${serverUrl}. Check Wi-Fi or Server URL below.` : err.message) || 'Invalid credentials';
+      const msg = err.response?.data?.error || (err.message?.includes('Network') || err.message?.includes('timeout') ? `Cannot reach server at ${serverUrl}. Check internet or Server URL below.` : err.message) || 'Invalid credentials';
       Alert.alert('Login Failed', msg);
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -89,7 +94,7 @@ export default function LoginScreen({ navigation }: any) {
               </View>
 
               <TouchableOpacity onPress={() => setShowServerCfg(s => !s)} style={styles.forgotBtn}>
-                <Text style={styles.forgotText}>⚙️ Server URL ({serverUrl.replace(/^https?:\/\//, '')})</Text>
+                <Text style={styles.forgotText}>⚙️ Server URL ({serverUrl.replace(/^https?:\/\//, '').slice(0, 28)}...)</Text>
               </TouchableOpacity>
 
               {showServerCfg && (
@@ -98,7 +103,7 @@ export default function LoginScreen({ navigation }: any) {
                   <TextInput
                     value={serverUrl}
                     onChangeText={setServerUrl}
-                    placeholder="http://172.25.109.69:5000"
+                    placeholder="https://..."
                     placeholderTextColor="#4b5563"
                     autoCapitalize="none"
                     style={[styles.input, { marginBottom: 8 }]}
@@ -109,9 +114,9 @@ export default function LoginScreen({ navigation }: any) {
                 </View>
               )}
 
-              <TouchableOpacity onPress={handleLogin} disabled={isLoading} activeOpacity={0.9}>
+              <TouchableOpacity onPress={handleLogin} disabled={submitting} activeOpacity={0.9}>
                 <LinearGradient colors={['#dc2626', '#7f1d1d']} style={styles.submitBtn}>
-                  {isLoading
+                  {submitting
                     ? <ActivityIndicator color="white" />
                     : <Text style={styles.submitText}>🩸  Sign In</Text>
                   }

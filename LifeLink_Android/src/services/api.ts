@@ -3,12 +3,12 @@ import axios from 'axios';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { getSavedServerBaseUrl, getSyncServerBaseUrl, resolveBackendUrl } from '../utils/network';
 
-const RAW_API_URL = process.env.EXPO_PUBLIC_API_URL || 'http://172.25.109.69:5000/api';
+const RAW_API_URL = process.env.EXPO_PUBLIC_API_URL || 'https://principles-gaming-invalid-vacations.trycloudflare.com/api';
 const INITIAL_API_URL = resolveBackendUrl(RAW_API_URL);
 
 const api = axios.create({
   baseURL: INITIAL_API_URL,
-  timeout: 15000,
+  timeout: 8000,
   headers: { 'Content-Type': 'application/json' },
 });
 
@@ -53,7 +53,7 @@ api.interceptors.response.use(
           const { state } = JSON.parse(stored);
           if (state?.refreshToken) {
             const base = await getSavedServerBaseUrl();
-            const { data } = await axios.post(`${base}/api/auth/refresh`, { refreshToken: state.refreshToken });
+            const { data } = await axios.post(`${base}/api/auth/refresh`, { refreshToken: state.refreshToken }, { timeout: 8000 });
             const updated = JSON.parse(await AsyncStorage.getItem('lifelink-auth') || '{}');
             updated.state.token = data.accessToken;
             updated.state.refreshToken = data.refreshToken;

@@ -39,10 +39,13 @@ export const useAuthStore = create<AuthState>()(
       login: async (email, password) => {
         set({ isLoading: true, error: null });
         try {
-          const { data } = await axios.post('/auth/login', { email, password });
+          const { data } = await axios.post('/auth/login', {
+            email: email.trim().toLowerCase(),
+            password,
+          });
           set({ user: data.user, token: data.accessToken, refreshToken: data.refreshToken, isLoading: false });
         } catch (err: any) {
-          set({ error: err.response?.data?.error || 'Login failed', isLoading: false });
+          set({ error: err.response?.data?.error || err.message || 'Login failed', isLoading: false });
           throw err;
         }
       },
@@ -50,10 +53,13 @@ export const useAuthStore = create<AuthState>()(
       register: async (userData) => {
         set({ isLoading: true, error: null });
         try {
-          const { data } = await axios.post('/auth/register', userData);
+          const { data } = await axios.post('/auth/register', {
+            ...userData,
+            email: userData?.email ? String(userData.email).trim().toLowerCase() : userData?.email,
+          });
           set({ user: data.user, token: data.accessToken, refreshToken: data.refreshToken, isLoading: false });
         } catch (err: any) {
-          set({ error: err.response?.data?.error || 'Registration failed', isLoading: false });
+          set({ error: err.response?.data?.details?.join(', ') || err.response?.data?.error || err.message || 'Registration failed', isLoading: false });
           throw err;
         }
       },
@@ -65,7 +71,7 @@ export const useAuthStore = create<AuthState>()(
             headers: { Authorization: `Bearer ${token}` }
           }).catch(() => {});
         }
-        set({ user: null, token: null, refreshToken: null });
+        set({ user: null, token: null, refreshToken: null, isLoading: false, error: null });
       },
 
       updateUser: (updates) =>
@@ -74,6 +80,17 @@ export const useAuthStore = create<AuthState>()(
     {
       name: 'lifelink-auth',
       storage: createJSONStorage(() => AsyncStorage),
+      partialize: (state) => ({
+        user: state.user,
+        token: state.token,
+        refreshToken: state.refreshToken,
+      }),
+      onRehydrateStorage: () => (state) => {
+        if (state) {
+          state.isLoading = false;
+          state.error = null;
+        }
+      },
     }
   )
 );

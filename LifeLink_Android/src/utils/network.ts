@@ -6,7 +6,7 @@ export const SERVER_URL_STORAGE_KEY = 'lifelink-server-url';
 
 const DEFAULT_BASE_URL = (
   process.env.EXPO_PUBLIC_SOCKET_URL ||
-  'https://principles-gaming-invalid-vacations.trycloudflare.com'
+  'https://miss-demonstrated-married-kick.trycloudflare.com'
 ).replace(/\/+$/, '');
 
 const RAW_FALLBACKS = (

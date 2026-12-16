@@ -19,30 +19,43 @@ interface LiveMapViewProps {
 const TILE_LAYERS = {
   street: {
     name: 'Street',
-    url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{x}/{y}',
-    overlayUrl: '',
-    attribution: '© Esri, HERE, Garmin, OpenStreetMap contributors',
+    url: 'https://mt{s}.google.com/vt/lyrs=m&x={x}&y={y}&z={z}',
+    subdomains: '0123',
+    maxNativeZoom: 20,
+    attribution: '© Google Maps',
+    className: '',
   },
   dark: {
     name: 'Dark',
-    url: 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{x}/{y}',
-    overlayUrl: 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{x}/{y}',
-    attribution: '© Esri, HERE, Garmin',
+    url: 'https://mt{s}.google.com/vt/lyrs=m&x={x}&y={y}&z={z}',
+    subdomains: '0123',
+    maxNativeZoom: 20,
+    attribution: '© Google Maps',
+    className: 'lifelink-dark-tiles',
   },
   satellite: {
     name: 'Satellite',
-    url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{x}/{y}',
-    overlayUrl: 'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{x}/{y}',
-    attribution: '© Esri, Maxar, Earthstar Geographics',
+    url: 'https://mt{s}.google.com/vt/lyrs=y&x={x}&y={y}&z={z}',
+    subdomains: '0123',
+    maxNativeZoom: 20,
+    attribution: '© Google Satellite',
+    className: '',
   },
 } as const;
 
 type MapStyleKey = keyof typeof TILE_LAYERS;
 
 const FALLBACK_URLS = [
-  TILE_LAYERS.street.url,
-  'https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}',
-  TILE_LAYERS.dark.url,
+  {
+    url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',
+    subdomains: '',
+    maxNativeZoom: 16,
+  },
+  {
+    url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+    subdomains: '',
+    maxNativeZoom: 17,
+  },
 ];
 
 function hasValidCoords(coords: any): coords is [number, number] {
@@ -142,7 +155,7 @@ export function LiveMapView({
     };
   }, []);
 
-  // Attach / switch keyless ArcGIS tile layer (Street / Dark / Satellite) with failover
+  // Attach / switch crisp high-zoom Street / Dark / Satellite tile layer with failover
   useEffect(() => {
     const L = leafletRef.current;
     const map = mapRef.current;
@@ -161,28 +174,36 @@ export function LiveMapView({
     let fallbackIdx = 0;
     let errorCount = 0;
 
-    const attachBase = (url: string, attribution: string) => {
+    const attachBase = (
+      url: string,
+      attribution: string,
+      subdomains: string,
+      maxNativeZoom: number,
+      className: string
+    ) => {
       if (!mapRef.current) return;
       if (tileLayerRef.current) mapRef.current.removeLayer(tileLayerRef.current);
       errorCount = 0;
-      const layer = L.tileLayer(url, { attribution, maxZoom: 19 });
+      const layer = L.tileLayer(url, {
+        attribution,
+        maxZoom: 20,
+        maxNativeZoom,
+        ...(subdomains ? { subdomains } : {}),
+        ...(className ? { className } : {}),
+      });
       layer.on('tileerror', () => {
         errorCount += 1;
         if (errorCount >= 4 && fallbackIdx < FALLBACK_URLS.length) {
-          const nextUrl = FALLBACK_URLS[fallbackIdx++];
-          if (nextUrl && nextUrl !== url) {
-            attachBase(nextUrl, '© Esri');
+          const next = FALLBACK_URLS[fallbackIdx++];
+          if (next && next.url !== url) {
+            attachBase(next.url, '© Esri', next.subdomains, next.maxNativeZoom, className);
           }
         }
       });
       tileLayerRef.current = layer.addTo(mapRef.current);
     };
 
-    attachBase(cfg.url, cfg.attribution);
-
-    if (cfg.overlayUrl) {
-      overlayLayerRef.current = L.tileLayer(cfg.overlayUrl, { maxZoom: 19 }).addTo(map);
-    }
+    attachBase(cfg.url, cfg.attribution, cfg.subdomains, cfg.maxNativeZoom, cfg.className);
   }, [mapReady, mapStyle]);
 
   // Re-draw markers and circles whenever locations or filters update
@@ -304,6 +325,7 @@ export function LiveMapView({
 
   return (
     <div style={{ width: '100%', height, position: 'relative' }}>
+      <style>{`.lifelink-dark-tiles { filter: invert(100%) hue-rotate(180deg) brightness(95%) contrast(90%); }`}</style>
       <div
         ref={containerRef}
         style={{

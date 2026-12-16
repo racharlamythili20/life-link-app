@@ -338,6 +338,7 @@ export default function MapScreen({ navigation }: any) {
   <style>
     html, body, #map { margin: 0; padding: 0; width: 100%; height: 100%; background: #0f172a; }
     .leaflet-container { background: #0f172a; font-family: sans-serif; }
+    .lifelink-dark-tiles { filter: invert(100%) hue-rotate(180deg) brightness(95%) contrast(90%); }
   </style>
 </head>
 <body>
@@ -354,55 +355,58 @@ export default function MapScreen({ navigation }: any) {
       var layerGroup = L.layerGroup().addTo(map);
       var stylesMap = {
         street: {
-          url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',
-          overlay: '',
-          attribution: '© Esri © OSM'
+          url: 'https://mt{s}.google.com/vt/lyrs=m&x={x}&y={y}&z={z}',
+          subdomains: '0123',
+          maxNativeZoom: 20,
+          className: '',
+          attribution: '© Google Maps'
         },
         dark: {
-          url: 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{x}/{y}',
-          overlay: 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{x}/{y}',
-          attribution: '© Esri'
+          url: 'https://mt{s}.google.com/vt/lyrs=m&x={x}&y={y}&z={z}',
+          subdomains: '0123',
+          maxNativeZoom: 20,
+          className: 'lifelink-dark-tiles',
+          attribution: '© Google Maps'
         },
         satellite: {
-          url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{x}/{y}',
-          overlay: 'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{x}/{y}',
-          attribution: '© Esri, Maxar'
+          url: 'https://mt{s}.google.com/vt/lyrs=y&x={x}&y={y}&z={z}',
+          subdomains: '0123',
+          maxNativeZoom: 20,
+          className: '',
+          attribution: '© Google Satellite'
         }
       };
       var fallbacks = [
-        stylesMap.street.url,
-        'https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}',
-        stylesMap.dark.url
+        { url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', maxNativeZoom: 16 },
+        { url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', maxNativeZoom: 17 }
       ];
       var fIdx = 0;
       var tileErrs = 0;
       var tileLayer = null;
-      var overlayLayer = null;
 
-      function attachTileUrl(url, attribution, overlayUrl) {
+      function attachTileUrl(url, subdomains, maxNativeZoom, className, attribution) {
         if (tileLayer) { map.removeLayer(tileLayer); tileLayer = null; }
-        if (overlayLayer) { map.removeLayer(overlayLayer); overlayLayer = null; }
         tileErrs = 0;
-        tileLayer = L.tileLayer(url, { maxZoom: 19, attribution: attribution });
+        var opts = { maxZoom: 20, maxNativeZoom: maxNativeZoom || 20, attribution: attribution || '© Google' };
+        if (subdomains) opts.subdomains = subdomains;
+        if (className) opts.className = className;
+        tileLayer = L.tileLayer(url, opts);
         tileLayer.on('tileerror', function() {
           tileErrs++;
           if (tileErrs >= 4 && fIdx < fallbacks.length) {
-            var nextUrl = fallbacks[fIdx++];
-            if (nextUrl && nextUrl !== url) {
-              attachTileUrl(nextUrl, '© Esri', '');
+            var next = fallbacks[fIdx++];
+            if (next && next.url !== url) {
+              attachTileUrl(next.url, '', next.maxNativeZoom, className, '© Esri');
             }
           }
         });
         tileLayer.addTo(map);
-        if (overlayUrl) {
-          overlayLayer = L.tileLayer(overlayUrl, { maxZoom: 19 }).addTo(map);
-        }
       }
 
       window.setMapLayer = function(key) {
         var cfg = stylesMap[key] || stylesMap.street;
         fIdx = 0;
-        attachTileUrl(cfg.url, cfg.attribution, cfg.overlay);
+        attachTileUrl(cfg.url, cfg.subdomains, cfg.maxNativeZoom, cfg.className, cfg.attribution);
       };
 
       window.setMapLayer('street');

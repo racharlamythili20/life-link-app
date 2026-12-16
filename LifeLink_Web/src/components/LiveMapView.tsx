@@ -16,25 +16,33 @@ interface LiveMapViewProps {
   onMapClick?: (coords: { lat: number; lng: number }) => void;
 }
 
-const TILE_PROVIDERS = [
-  {
-    name: 'CartoDB Dark',
-    url: 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',
-    attribution: '© OpenStreetMap © CARTO',
-    subdomains: 'abcd',
+const TILE_LAYERS = {
+  street: {
+    name: 'Street',
+    url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{x}/{y}',
+    overlayUrl: '',
+    attribution: '© Esri, HERE, Garmin, OpenStreetMap contributors',
   },
-  {
-    name: 'OpenStreetMap',
-    url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-    attribution: '© OpenStreetMap contributors',
-    subdomains: 'abc',
+  dark: {
+    name: 'Dark',
+    url: 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{x}/{y}',
+    overlayUrl: 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{x}/{y}',
+    attribution: '© Esri, HERE, Garmin',
   },
-  {
-    name: 'Esri Street',
-    url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',
-    attribution: '© Esri',
-    subdomains: '',
+  satellite: {
+    name: 'Satellite',
+    url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{x}/{y}',
+    overlayUrl: 'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{x}/{y}',
+    attribution: '© Esri, Maxar, Earthstar Geographics',
   },
+} as const;
+
+type MapStyleKey = keyof typeof TILE_LAYERS;
+
+const FALLBACK_URLS = [
+  TILE_LAYERS.street.url,
+  'https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}',
+  TILE_LAYERS.dark.url,
 ];
 
 function hasValidCoords(coords: any): coords is [number, number] {
@@ -63,10 +71,12 @@ export function LiveMapView({
   const leafletRef = useRef<any>(null);
   const layerGroupRef = useRef<any>(null);
   const tileLayerRef = useRef<any>(null);
+  const overlayLayerRef = useRef<any>(null);
   const lastCenteredKeyRef = useRef<string | null>(null);
   const onMapClickRef = useRef(onMapClick);
   const interactiveRef = useRef(interactivePinMode);
   const [mapReady, setMapReady] = useState(false);
+  const [mapStyle, setMapStyle] = useState<MapStyleKey>('street');
 
   onMapClickRef.current = onMapClick;
   interactiveRef.current = interactivePinMode;
@@ -96,34 +106,6 @@ export function LiveMapView({
       mapRef.current = map;
       layerGroupRef.current = L.layerGroup().addTo(map);
       L.control.zoom({ position: 'bottomright' }).addTo(map);
-
-      let providerIdx = 0;
-      let errorCount = 0;
-
-      const attachTiles = (idx: number) => {
-        if (!mapRef.current) return;
-        const p = TILE_PROVIDERS[idx];
-        if (!p) return;
-        if (tileLayerRef.current) {
-          mapRef.current.removeLayer(tileLayerRef.current);
-        }
-        errorCount = 0;
-        const layer = L.tileLayer(p.url, {
-          attribution: p.attribution,
-          maxZoom: 19,
-          ...(p.subdomains ? { subdomains: p.subdomains } : {}),
-        });
-        layer.on('tileerror', () => {
-          errorCount += 1;
-          if (errorCount >= 4 && providerIdx + 1 < TILE_PROVIDERS.length) {
-            providerIdx += 1;
-            attachTiles(providerIdx);
-          }
-        });
-        tileLayerRef.current = layer.addTo(mapRef.current);
-      };
-
-      attachTiles(0);
 
       map.on('click', (e: any) => {
         if (interactiveRef.current && onMapClickRef.current && e?.latlng) {
@@ -156,8 +138,52 @@ export function LiveMapView({
       }
       layerGroupRef.current = null;
       tileLayerRef.current = null;
+      overlayLayerRef.current = null;
     };
   }, []);
+
+  // Attach / switch keyless ArcGIS tile layer (Street / Dark / Satellite) with failover
+  useEffect(() => {
+    const L = leafletRef.current;
+    const map = mapRef.current;
+    if (!mapReady || !L || !map) return;
+
+    const cfg = TILE_LAYERS[mapStyle];
+    if (tileLayerRef.current) {
+      map.removeLayer(tileLayerRef.current);
+      tileLayerRef.current = null;
+    }
+    if (overlayLayerRef.current) {
+      map.removeLayer(overlayLayerRef.current);
+      overlayLayerRef.current = null;
+    }
+
+    let fallbackIdx = 0;
+    let errorCount = 0;
+
+    const attachBase = (url: string, attribution: string) => {
+      if (!mapRef.current) return;
+      if (tileLayerRef.current) mapRef.current.removeLayer(tileLayerRef.current);
+      errorCount = 0;
+      const layer = L.tileLayer(url, { attribution, maxZoom: 19 });
+      layer.on('tileerror', () => {
+        errorCount += 1;
+        if (errorCount >= 4 && fallbackIdx < FALLBACK_URLS.length) {
+          const nextUrl = FALLBACK_URLS[fallbackIdx++];
+          if (nextUrl && nextUrl !== url) {
+            attachBase(nextUrl, '© Esri');
+          }
+        }
+      });
+      tileLayerRef.current = layer.addTo(mapRef.current);
+    };
+
+    attachBase(cfg.url, cfg.attribution);
+
+    if (cfg.overlayUrl) {
+      overlayLayerRef.current = L.tileLayer(cfg.overlayUrl, { maxZoom: 19 }).addTo(map);
+    }
+  }, [mapReady, mapStyle]);
 
   // Re-draw markers and circles whenever locations or filters update
   useEffect(() => {
@@ -288,6 +314,27 @@ export function LiveMapView({
           cursor: interactivePinMode ? 'crosshair' : 'grab',
         }}
       />
+      {mapReady && (
+        <div
+          style={{ position: 'absolute', top: 12, left: 12, zIndex: 1000 }}
+          className="flex items-center gap-1 bg-slate-950/85 backdrop-blur-md p-1 rounded-xl border border-white/15 shadow-lg"
+        >
+          {(['street', 'dark', 'satellite'] as MapStyleKey[]).map((key) => (
+            <button
+              key={key}
+              type="button"
+              onClick={() => setMapStyle(key)}
+              className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-all ${
+                mapStyle === key
+                  ? 'bg-red-600 text-white shadow'
+                  : 'text-slate-300 hover:text-white hover:bg-white/10'
+              }`}
+            >
+              {TILE_LAYERS[key].name}
+            </button>
+          ))}
+        </div>
+      )}
       {!mapReady && (
         <div className="absolute inset-0 flex items-center justify-center bg-[#0a0a0f] text-slate-400 text-sm rounded-2xl">
           Initializing map...

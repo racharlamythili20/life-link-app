@@ -48,6 +48,7 @@ export default function MapScreen({ navigation }: any) {
   const [locating, setLocating] = useState(false);
   const [gpsStatus, setGpsStatus] = useState<string>('Acquiring exact GPS...');
   const [selectedFilter, setSelectedFilter] = useState('All');
+  const [mapStyle, setMapStyle] = useState<'street' | 'dark' | 'satellite'>('street');
   const [radius] = useState(25);
   const [selectedMarker, setSelectedMarker] = useState<any>(null);
   const [webViewReady, setWebViewReady] = useState(false);
@@ -351,33 +352,60 @@ export default function MapScreen({ navigation }: any) {
 
       var map = L.map('map', { zoomControl: false, attributionControl: true }).setView([13.0827, 80.2707], 14);
       var layerGroup = L.layerGroup().addTo(map);
-      var providers = [
-        { url: 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', subdomains: 'abcd', attribution: '© CARTO © OSM' },
-        { url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', subdomains: 'abc', attribution: '© OpenStreetMap' },
-        { url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', subdomains: '', attribution: '© Esri' }
+      var stylesMap = {
+        street: {
+          url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',
+          overlay: '',
+          attribution: '© Esri © OSM'
+        },
+        dark: {
+          url: 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{x}/{y}',
+          overlay: 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{x}/{y}',
+          attribution: '© Esri'
+        },
+        satellite: {
+          url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{x}/{y}',
+          overlay: 'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{x}/{y}',
+          attribution: '© Esri, Maxar'
+        }
+      };
+      var fallbacks = [
+        stylesMap.street.url,
+        'https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}',
+        stylesMap.dark.url
       ];
-      var pIdx = 0;
+      var fIdx = 0;
       var tileErrs = 0;
       var tileLayer = null;
+      var overlayLayer = null;
 
-      function attachProvider(idx) {
-        if (idx >= providers.length) return;
-        if (tileLayer) map.removeLayer(tileLayer);
+      function attachTileUrl(url, attribution, overlayUrl) {
+        if (tileLayer) { map.removeLayer(tileLayer); tileLayer = null; }
+        if (overlayLayer) { map.removeLayer(overlayLayer); overlayLayer = null; }
         tileErrs = 0;
-        var p = providers[idx];
-        var opts = { maxZoom: 19, attribution: p.attribution };
-        if (p.subdomains) opts.subdomains = p.subdomains;
-        tileLayer = L.tileLayer(p.url, opts);
+        tileLayer = L.tileLayer(url, { maxZoom: 19, attribution: attribution });
         tileLayer.on('tileerror', function() {
           tileErrs++;
-          if (tileErrs >= 4 && pIdx + 1 < providers.length) {
-            pIdx++;
-            attachProvider(pIdx);
+          if (tileErrs >= 4 && fIdx < fallbacks.length) {
+            var nextUrl = fallbacks[fIdx++];
+            if (nextUrl && nextUrl !== url) {
+              attachTileUrl(nextUrl, '© Esri', '');
+            }
           }
         });
         tileLayer.addTo(map);
+        if (overlayUrl) {
+          overlayLayer = L.tileLayer(overlayUrl, { maxZoom: 19 }).addTo(map);
+        }
       }
-      attachProvider(0);
+
+      window.setMapLayer = function(key) {
+        var cfg = stylesMap[key] || stylesMap.street;
+        fIdx = 0;
+        attachTileUrl(cfg.url, cfg.attribution, cfg.overlay);
+      };
+
+      window.setMapLayer('street');
 
       var hasCentered = false;
       window.centerMap = function(lat, lng, zoom) {
@@ -545,6 +573,18 @@ export default function MapScreen({ navigation }: any) {
       )}
 
       <View style={styles.controls}>
+        <TouchableOpacity
+          onPress={() => {
+            const next = mapStyle === 'street' ? 'dark' : mapStyle === 'dark' ? 'satellite' : 'street';
+            setMapStyle(next);
+            webViewRef.current?.injectJavaScript(`if (window.setMapLayer) window.setMapLayer('${next}'); true;`);
+          }}
+          style={styles.controlBtn}
+        >
+          <Text style={{ fontSize: 12, color: '#e2e8f0', fontWeight: '700' }}>
+            {mapStyle === 'street' ? '🗺' : mapStyle === 'dark' ? '🌙' : '🛰'}
+          </Text>
+        </TouchableOpacity>
         <TouchableOpacity onPress={() => acquireExactGps(true)} style={styles.controlBtn}>
           {locating ? <ActivityIndicator size="small" color="#60a5fa" /> : <Text style={{ fontSize: 22 }}>📍</Text>}
         </TouchableOpacity>

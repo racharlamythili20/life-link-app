@@ -49,32 +49,51 @@ export default function EmergencyScreen({ navigation }: any) {
         return;
       }
 
-      let lat = 0;
-      let lng = 0;
-      const lastKnown = await Location.getLastKnownPositionAsync().catch(() => null);
-      if (lastKnown?.coords) {
-        lat = lastKnown.coords.latitude;
-        lng = lastKnown.coords.longitude;
-      } else {
-        const locPromise = Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
-        const timeoutPromise = new Promise((_, rej) => setTimeout(() => rej(new Error('GPS timed out')), 7000));
-        const loc: any = await Promise.race([locPromise, timeoutPromise]);
-        lat = loc.coords.latitude;
-        lng = loc.coords.longitude;
-      }
+      const getFix = async (accuracy: Location.Accuracy, ms: number) => {
+        const p = Location.getCurrentPositionAsync({ accuracy });
+        const t = new Promise<never>((_, rej) => setTimeout(() => rej(new Error('GPS timed out')), ms));
+        return (await Promise.race([p, t])) as Location.LocationObject;
+      };
 
-      let address = `${lat.toFixed(4)}, ${lng.toFixed(4)}`;
+      let loc: Location.LocationObject | null = null;
+      try {
+        loc = await getFix(Location.Accuracy.BestForNavigation, 10000);
+      } catch {
+        loc = await getFix(Location.Accuracy.Balanced, 6000).catch(() => null);
+      }
+      if (!loc) {
+        loc = await Location.getLastKnownPositionAsync({ maxAge: 120000 }).catch(() => null);
+      }
+      if (!loc?.coords) throw new Error('GPS unavailable');
+
+      const lat = loc.coords.latitude;
+      const lng = loc.coords.longitude;
+
+      let address = `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
       try {
         const geos = await Location.reverseGeocodeAsync({ latitude: lat, longitude: lng });
         const geo = geos?.[0];
-        const formatted = [geo?.street, geo?.city, geo?.region].filter(Boolean).join(', ');
+        const formatted = [geo?.name, geo?.street, geo?.subregion || geo?.district, geo?.city, geo?.region]
+          .filter(Boolean)
+          .filter((v, i, arr) => arr.indexOf(v) === i)
+          .join(', ');
         if (formatted) address = formatted;
       } catch {}
+
+      if (address.startsWith(lat.toFixed(5))) {
+        try {
+          const r = await fetch(`https://nominatim.openstreetmap.org/reverse?lat=${lat}&lon=${lng}&format=json&zoom=18`);
+          if (r.ok) {
+            const j = await r.json();
+            if (j?.display_name) address = j.display_name;
+          }
+        } catch {}
+      }
 
       setLocation({ lat, lng, address });
       setManualAddress(address);
     } catch {
-      Alert.alert('GPS Unavailable', 'Could not lock GPS signal indoors. Please type your area/city address below.');
+      Alert.alert('GPS Unavailable', 'Could not lock exact GPS signal. Please type your exact hospital/area address below.');
     } finally {
       setGettingLoc(false);
     }
@@ -87,10 +106,23 @@ export default function EmergencyScreen({ navigation }: any) {
     }
 
     const finalAddress = (location?.address || manualAddress || form.hospitalName).trim();
-    const coords = location ? [location.lng, location.lat] : [0, 0];
+    let coords = location && (location.lat !== 0 || location.lng !== 0) ? [location.lng, location.lat] : [0, 0];
 
     setSubmitting(true);
     try {
+      // Forward geocode manual address if GPS was not locked
+      if (coords[0] === 0 && coords[1] === 0 && finalAddress) {
+        try {
+          const r = await fetch(`https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(finalAddress)}&format=json&limit=1`);
+          if (r.ok) {
+            const arr = await r.json();
+            if (arr?.[0]) {
+              coords = [parseFloat(arr[0].lon), parseFloat(arr[0].lat)];
+            }
+          }
+        } catch {}
+      }
+
       const { data } = await api.post('/requests', {
         ...form,
         patientName: form.patientName.trim(),

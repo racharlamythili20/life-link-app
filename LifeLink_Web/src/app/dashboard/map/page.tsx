@@ -1,194 +1,296 @@
 // src/app/dashboard/map/page.tsx
 'use client';
-import { useEffect, useState, useRef } from 'react';
-import { motion } from 'framer-motion';
-import { MapPin, Users, Droplets, Navigation, Filter } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import {
+  MapPin,
+  Users,
+  Droplets,
+  Navigation,
+  Filter,
+  Crosshair,
+  Search,
+  MousePointerClick,
+} from 'lucide-react';
 import api from '@/lib/axios';
 import { useSocketStore } from '@/store/socketStore';
 import { useAuthStore } from '@/store/authStore';
 import toast from 'react-hot-toast';
+import { LiveMapView } from '@/components/LiveMapView';
+import {
+  ExactCoords,
+  extractProfileLocation,
+  getExactBrowserPosition,
+  reverseGeocodeCoords,
+  searchPlacesNominatim,
+  watchExactBrowserPosition,
+} from '@/lib/location';
 
 const BLOOD_GROUPS = ['All', 'A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];
 
-// MapComponent is client-only (Leaflet doesn't SSR)
-function LiveMap({ donors, requests, userLocation, donorLocations }: any) {
-  const mapRef = useRef<any>(null);
-  const mapInstanceRef = useRef<any>(null);
-  const markersRef = useRef<any[]>([]);
-  const hasCenteredRef = useRef(false);
-
-  useEffect(() => {
-    if (typeof window === 'undefined' || mapInstanceRef.current) return;
-
-    const L = (window as any).L;
-    if (!L) return;
-
-    mapInstanceRef.current = L.map(mapRef.current, {
-      center: userLocation ? [userLocation.lat, userLocation.lng] : [20.5937, 78.9629],
-      zoom: userLocation ? 13 : 5,
-      zoomControl: false,
-    });
-
-    // Dark tile layer (free CartoDB)
-    L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
-      attribution: '© CartoDB',
-      maxZoom: 19,
-    }).addTo(mapInstanceRef.current);
-
-    L.control.zoom({ position: 'bottomright' }).addTo(mapInstanceRef.current);
-
-    return () => {
-      if (mapInstanceRef.current) {
-        mapInstanceRef.current.remove();
-        mapInstanceRef.current = null;
-      }
-    };
-  }, []);
-
-  // Update markers
-  useEffect(() => {
-    const L = (window as any).L;
-    const map = mapInstanceRef.current;
-    if (!L || !map) return;
-
-    // Clear old markers
-    markersRef.current.forEach(m => m.remove());
-    markersRef.current = [];
-
-    // User location
-    if (userLocation) {
-      const userIcon = L.divIcon({
-        html: `<div style="width:16px;height:16px;background:#3b82f6;border:3px solid #fff;border-radius:50%;box-shadow:0 0 12px rgba(59,130,246,0.8)"></div>`,
-        iconSize: [16, 16], iconAnchor: [8, 8], className: '',
-      });
-      const m = L.marker([userLocation.lat, userLocation.lng], { icon: userIcon })
-        .addTo(map).bindPopup('<b>You</b>');
-      markersRef.current.push(m);
-
-      if (!hasCenteredRef.current) {
-        map.setView([userLocation.lat, userLocation.lng], 13);
-        hasCenteredRef.current = true;
-      }
-    }
-
-    // Donor markers
-    donors.forEach((donor: any) => {
-      if (!donor.location?.coordinates?.length) return;
-      const [lng, lat] = donor.location.coordinates;
-      const icon = L.divIcon({
-        html: `<div style="background:linear-gradient(135deg,#ef4444,#b91c1c);color:white;padding:4px 8px;border-radius:20px;font-size:11px;font-weight:700;white-space:nowrap;border:1px solid rgba(255,255,255,0.3);box-shadow:0 0 10px rgba(220,38,38,0.5)">${donor.bloodGroup}</div>`,
-        className: '', iconAnchor: [20, 20],
-      });
-      const m = L.marker([lat, lng], { icon })
-        .addTo(map)
-        .bindPopup(`<b>${donor.name}</b><br>Blood: ${donor.bloodGroup}<br>Donations: ${donor.totalDonations}`);
-      markersRef.current.push(m);
-    });
-
-    // Request markers
-    requests.forEach((req: any) => {
-      if (!req.location?.coordinates?.length) return;
-      const [lng, lat] = req.location.coordinates;
-      const color = req.priority === 'critical' ? '#ef4444' : req.priority === 'high' ? '#f97316' : '#eab308';
-      const icon = L.divIcon({
-        html: `<div style="background:${color};color:white;padding:6px 10px;border-radius:8px;font-size:11px;font-weight:700;box-shadow:0 0 15px ${color}80;animation:pulse 2s infinite">🏥 ${req.bloodGroup}</div>`,
-        className: '', iconAnchor: [30, 15],
-      });
-      const m = L.marker([lat, lng], { icon })
-        .addTo(map)
-        .bindPopup(`<b>${req.hospitalName}</b><br>Blood: ${req.bloodGroup}<br>Units: ${req.unitsRequired}`);
-      markersRef.current.push(m);
-    });
-
-    // Real-time donor locations from socket
-    Object.entries(donorLocations).forEach(([id, loc]: any) => {
-      const [lng, lat] = loc.coordinates;
-      const icon = L.divIcon({
-        html: `<div style="width:12px;height:12px;background:#22c55e;border:2px solid #fff;border-radius:50%;box-shadow:0 0 8px rgba(34,197,94,0.8)"></div>`,
-        iconSize: [12, 12], iconAnchor: [6, 6], className: '',
-      });
-      const m = L.marker([lat, lng], { icon })
-        .addTo(map)
-        .bindPopup(`<b>${loc.name}</b> (Live)<br>Blood: ${loc.bloodGroup}`);
-      markersRef.current.push(m);
-    });
-
-  }, [donors, requests, userLocation, donorLocations]);
-
-  return <div ref={mapRef} style={{ width: '100%', height: '100%', borderRadius: '16px' }} />;
-}
-
 export default function MapPage() {
-  const { user } = useAuthStore();
-  const { donorLocations, updateLocation } = useSocketStore();
+  const { user, updateUser } = useAuthStore();
+  const { donorLocations, updateLocation, socket } = useSocketStore();
   const [donors, setDonors] = useState<any[]>([]);
   const [requests, setRequests] = useState<any[]>([]);
-  const [userLocation, setUserLocation] = useState<{ lat: number; lng: number } | null>(null);
+  const [userLocation, setUserLocation] = useState<ExactCoords | null>(() =>
+    extractProfileLocation(user)
+  );
   const [selectedBloodGroup, setSelectedBloodGroup] = useState('All');
-  const [radius, setRadius] = useState(10);
-  const [loading, setLoading] = useState(true);
-  const [mapLoaded, setMapLoaded] = useState(false);
+  const [radius, setRadius] = useState(25);
+  const [locating, setLocating] = useState(true);
+  const [pinMode, setPinMode] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchResults, setSearchResults] = useState<
+    Array<{ lat: number; lng: number; address: string }>
+  >([]);
+  const [searching, setSearching] = useState(false);
+  const [focusPoint, setFocusPoint] = useState<{
+    lat: number;
+    lng: number;
+    zoom?: number;
+    seq: number;
+  } | null>(null);
+  const lastSavedRef = useRef<{ lat: number; lng: number } | null>(null);
 
-  useEffect(() => {
-    // Load Leaflet script
-    if (typeof window !== 'undefined' && !(window as any).L) {
-      const script = document.createElement('script');
-      script.src = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';
-      script.onload = () => setMapLoaded(true);
-      document.head.appendChild(script);
-    } else {
-      setMapLoaded(true);
+  const persistUserCoords = async (coords: ExactCoords) => {
+    updateLocation(coords.lat, coords.lng);
+    const prev = lastSavedRef.current;
+    const movedEnough =
+      !prev ||
+      Math.abs(prev.lat - coords.lat) > 0.0002 ||
+      Math.abs(prev.lng - coords.lng) > 0.0002;
+    if (!movedEnough) return;
+    lastSavedRef.current = { lat: coords.lat, lng: coords.lng };
+    if (user) {
+      updateUser({
+        location: {
+          type: 'Point',
+          coordinates: [coords.lng, coords.lat],
+          address: coords.address || (user as any)?.location?.address || '',
+        },
+      } as any);
+      api
+        .put('/donors/location', {
+          lat: coords.lat,
+          lng: coords.lng,
+          address: coords.address || '',
+        })
+        .catch(() => {});
     }
-  }, []);
+  };
 
-  useEffect(() => {
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        const loc = { lat: pos.coords.latitude, lng: pos.coords.longitude };
-        setUserLocation(loc);
-        updateLocation(loc.lat, loc.lng);
-        fetchNearby(loc.lat, loc.lng);
-      },
-      () => {
-        // Default to Chennai fallback coordinates to avoid UI maps and filter state breakage
-        const fallbackLoc = { lat: 13.0827, lng: 80.2707 };
-        setUserLocation(fallbackLoc);
-        updateLocation(fallbackLoc.lat, fallbackLoc.lng);
-        fetchNearby(fallbackLoc.lat, fallbackLoc.lng);
-      }
-    );
-  }, []);
+  const applyExactLocation = async (
+    next: ExactCoords,
+    panZoom?: number
+  ) => {
+    const address =
+      next.address || (await reverseGeocodeCoords(next.lat, next.lng));
+    const full: ExactCoords = { ...next, address };
+    setUserLocation(full);
+    if (panZoom) {
+      setFocusPoint((p) => ({
+        lat: full.lat,
+        lng: full.lng,
+        zoom: panZoom,
+        seq: (p?.seq || 0) + 1,
+      }));
+    }
+    persistUserCoords(full);
+    fetchNearby(full.lat, full.lng);
+  };
 
   const fetchNearby = async (lat: number, lng: number) => {
     try {
-      const bg = selectedBloodGroup !== 'All' ? selectedBloodGroup : '';
-      const [donorRes, reqRes] = await Promise.all([
-        api.get(`/donors/nearby?lat=${lat}&lng=${lng}&radius=${radius}${bg ? `&bloodGroup=${bg}` : ''}`),
-        api.get(`/requests?lat=${lat}&lng=${lng}&radius=${radius}&status=active`),
+      const bg = selectedBloodGroup !== 'All' ? `&bloodGroup=${encodeURIComponent(selectedBloodGroup)}` : '';
+      const [donorRes, nearReqRes, activeReqRes] = await Promise.all([
+        api.get(`/donors/nearby?lat=${lat}&lng=${lng}&radius=${radius}${bg}&limit=50`).catch(() => ({ data: { donors: [] } })),
+        api.get(`/requests?lat=${lat}&lng=${lng}&radius=${radius}&status=active${bg}&limit=30`).catch(() => ({ data: { requests: [] } })),
+        api.get(`/requests?status=active${bg}&limit=30`).catch(() => ({ data: { requests: [] } })),
       ]);
-      setDonors(donorRes.data.donors || []);
-      setRequests(reqRes.data.requests || []);
+
+      setDonors(donorRes.data?.donors || []);
+
+      const reqMap = new Map<string, any>();
+      [...(nearReqRes.data?.requests || []), ...(activeReqRes.data?.requests || [])].forEach(
+        (r: any) => {
+          if (r?._id) reqMap.set(r._id, r);
+        }
+      );
+      setRequests(Array.from(reqMap.values()));
     } catch {
       toast.error('Failed to load map data');
+    }
+  };
+
+  const detectExactLocation = async (zoomOnLock = 16) => {
+    setLocating(true);
+    try {
+      const exact = await getExactBrowserPosition(10000);
+      await applyExactLocation(exact, zoomOnLock);
+    } catch {
+      const profileLoc = extractProfileLocation(user);
+      if (profileLoc) {
+        await applyExactLocation(profileLoc, 14);
+      } else {
+        const fallback: ExactCoords = {
+          lat: 13.0827,
+          lng: 80.2707,
+          address: 'Location permission denied — search or click map to pin exact location',
+          source: 'fallback',
+        };
+        setUserLocation((prev) => prev || fallback);
+        fetchNearby(fallback.lat, fallback.lng);
+      }
     } finally {
-      setLoading(false);
+      setLocating(false);
     }
   };
 
   useEffect(() => {
-    if (userLocation) fetchNearby(userLocation.lat, userLocation.lng);
+    detectExactLocation(16);
+
+    const stopWatch = watchExactBrowserPosition(async (coords) => {
+      const address = await reverseGeocodeCoords(coords.lat, coords.lng);
+      const updated: ExactCoords = { ...coords, address };
+      setUserLocation(updated);
+      persistUserCoords(updated);
+    });
+
+    return () => stopWatch();
+  }, []);
+
+  useEffect(() => {
+    if (userLocation) {
+      fetchNearby(userLocation.lat, userLocation.lng);
+    }
   }, [selectedBloodGroup, radius]);
 
+  useEffect(() => {
+    if (!socket || !userLocation) return;
+    const refresh = () => fetchNearby(userLocation.lat, userLocation.lng);
+    socket.on('new_request', refresh);
+    socket.on('new_emergency_request', refresh);
+    socket.on('request_feed_update', refresh);
+    socket.on('request_cancelled', refresh);
+    return () => {
+      socket.off('new_request', refresh);
+      socket.off('new_emergency_request', refresh);
+      socket.off('request_feed_update', refresh);
+      socket.off('request_cancelled', refresh);
+    };
+  }, [socket, userLocation, selectedBloodGroup, radius]);
+
+  const handleSearch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!searchQuery.trim()) return;
+    setSearching(true);
+    try {
+      const hits = await searchPlacesNominatim(searchQuery, 5);
+      setSearchResults(hits);
+      if (hits.length === 0) {
+        toast.error('No matching location found');
+      } else {
+        await applyExactLocation({ ...hits[0], source: 'search' }, 16);
+        toast.success('Map centered on exact location');
+      }
+    } finally {
+      setSearching(false);
+    }
+  };
+
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between">
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="font-display text-3xl font-black text-white">
             <span className="text-gradient">LIVE</span> MAP
           </h1>
-          <p className="text-slate-400 mt-1">Real-time donor and request locations</p>
+          <p className="text-slate-400 mt-1">
+            Exact GPS & real-time donor / emergency request locations
+          </p>
         </div>
-        <div className="live-badge"><span className="live-dot" />Live tracking</div>
+        <div className="flex items-center gap-2 flex-wrap">
+          <button
+            type="button"
+            onClick={() => detectExactLocation(16)}
+            disabled={locating}
+            className="flex items-center gap-2 px-4 py-2 rounded-xl bg-blue-500/15 border border-blue-500/40 text-blue-300 text-sm font-semibold hover:bg-blue-500/25 transition-all disabled:opacity-60"
+          >
+            <Crosshair size={16} className={locating ? 'animate-spin' : ''} />
+            {locating ? 'Locating GPS...' : 'My Exact Location'}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setPinMode((p) => !p);
+              toast(!pinMode ? 'Click anywhere on the map to set your exact pin' : 'Pin mode off');
+            }}
+            className={`flex items-center gap-2 px-4 py-2 rounded-xl border text-sm font-semibold transition-all ${
+              pinMode
+                ? 'bg-red-500/20 border-red-500 text-red-300'
+                : 'bg-white/5 border-white/10 text-slate-300 hover:bg-white/10'
+            }`}
+          >
+            <MousePointerClick size={16} />
+            {pinMode ? 'Click Map to Pin (ON)' : 'Set Pin on Map'}
+          </button>
+          <div className="live-badge">
+            <span className="live-dot" />
+            Live tracking
+          </div>
+        </div>
+      </div>
+
+      {/* Exact Location Search & Live Coordinates Bar */}
+      <div className="glass-card p-4 space-y-3">
+        <form onSubmit={handleSearch} className="flex gap-2 flex-wrap">
+          <div className="flex-1 min-w-[220px] relative">
+            <Search size={16} className="absolute left-3.5 top-3.5 text-slate-400" />
+            <input
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search exact street, hospital, area or city..."
+              className="w-full bg-white/5 border border-white/10 rounded-xl pl-10 pr-4 py-2.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-red-500/50"
+            />
+          </div>
+          <button
+            type="submit"
+            disabled={searching}
+            className="px-5 py-2.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-sm font-semibold transition-all disabled:opacity-50"
+          >
+            {searching ? 'Searching...' : 'Find Exact Place'}
+          </button>
+        </form>
+
+        {searchResults.length > 1 && (
+          <div className="flex flex-wrap gap-2">
+            {searchResults.map((res, idx) => (
+              <button
+                key={`${res.lat}-${res.lng}-${idx}`}
+                type="button"
+                onClick={() => {
+                  applyExactLocation({ ...res, source: 'search' }, 16);
+                  setSearchResults([]);
+                }}
+                className="text-xs px-3 py-1.5 rounded-lg bg-white/5 border border-white/10 text-slate-300 hover:border-red-500/40 truncate max-w-xs"
+              >
+                📍 {res.address}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {userLocation && (
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs px-3 py-2 rounded-xl bg-blue-500/10 border border-blue-500/20 text-blue-200">
+            <span className="truncate max-w-2xl">
+              📍 <strong>{userLocation.address || 'Pinned location'}</strong>
+            </span>
+            <span className="font-mono text-blue-300">
+              {userLocation.lat.toFixed(6)}, {userLocation.lng.toFixed(6)}
+              {userLocation.accuracy ? ` (±${userLocation.accuracy}m)` : ''}
+            </span>
+          </div>
+        )}
       </div>
 
       {/* Filters */}
@@ -198,7 +300,7 @@ export default function MapPage() {
           <span className="text-slate-400 text-sm font-medium">Blood Group:</span>
         </div>
         <div className="flex gap-2 flex-wrap">
-          {BLOOD_GROUPS.map(bg => (
+          {BLOOD_GROUPS.map((bg) => (
             <button
               key={bg}
               onClick={() => setSelectedBloodGroup(bg)}
@@ -215,8 +317,12 @@ export default function MapPage() {
         <div className="ml-auto flex items-center gap-3">
           <span className="text-slate-400 text-sm">Radius: {radius}km</span>
           <input
-            type="range" min="5" max="50" step="5" value={radius}
-            onChange={e => setRadius(parseInt(e.target.value))}
+            type="range"
+            min="5"
+            max="50"
+            step="5"
+            value={radius}
+            onChange={(e) => setRadius(parseInt(e.target.value, 10))}
             className="w-24 accent-red-500"
           />
         </div>
@@ -228,7 +334,7 @@ export default function MapPage() {
           { icon: Users, label: 'Donors Nearby', value: donors.length, color: 'text-red-400' },
           { icon: MapPin, label: 'Active Requests', value: requests.length, color: 'text-orange-400' },
           { icon: Navigation, label: 'Live Tracking', value: Object.keys(donorLocations).length, color: 'text-green-400' },
-        ].map(s => (
+        ].map((s) => (
           <div key={s.label} className="glass-card p-4 flex items-center gap-3">
             <s.icon size={20} className={s.color} />
             <div>
@@ -239,23 +345,24 @@ export default function MapPage() {
         ))}
       </div>
 
-      {/* Map */}
+      {/* Map + Sidebar */}
       <div className="grid lg:grid-cols-3 gap-6">
         <div className="lg:col-span-2 glass-card overflow-hidden" style={{ height: '520px' }}>
-          {loading ? (
-            <div className="h-full flex items-center justify-center">
-              <div className="text-center">
-                <div className="w-10 h-10 border-2 border-red-500/30 border-t-red-500 rounded-full animate-spin mx-auto mb-3" />
-                <p className="text-slate-400">Loading live map...</p>
-              </div>
-            </div>
-          ) : mapLoaded ? (
-            <LiveMap donors={donors} requests={requests} userLocation={userLocation} donorLocations={donorLocations} />
-          ) : (
-            <div className="h-full flex items-center justify-center text-slate-500">
-              Loading map engine...
-            </div>
-          )}
+          <LiveMapView
+            donors={donors}
+            requests={requests}
+            userLocation={userLocation}
+            donorLocations={donorLocations}
+            radiusKm={radius}
+            height="520px"
+            interactivePinMode={pinMode}
+            focusPoint={focusPoint}
+            onMapClick={async ({ lat, lng }) => {
+              setPinMode(false);
+              await applyExactLocation({ lat, lng, source: 'manual' }, 16);
+              toast.success('Exact location updated from map pin');
+            }}
+          />
         </div>
 
         {/* Sidebar list */}
@@ -267,16 +374,33 @@ export default function MapPage() {
             <div className="space-y-2 max-h-56 overflow-y-auto no-scrollbar">
               {donors.length === 0 ? (
                 <p className="text-slate-500 text-sm">No donors found in this area</p>
-              ) : donors.map(donor => (
-                <div key={donor._id} className="flex items-center gap-3 p-2.5 rounded-xl bg-white/5 hover:bg-white/8 transition-all">
-                  <div className="blood-badge text-xs w-10 h-10">{donor.bloodGroup}</div>
-                  <div className="flex-1 min-w-0">
-                    <p className="text-white text-sm font-medium truncate">{donor.name}</p>
-                    <p className="text-slate-500 text-xs">{donor.totalDonations} donations</p>
-                  </div>
-                  <div className={`w-2 h-2 rounded-full ${donor.isAvailable ? 'bg-green-400' : 'bg-slate-600'}`} />
-                </div>
-              ))}
+              ) : (
+                donors.map((donor) => (
+                  <button
+                    key={donor._id}
+                    type="button"
+                    onClick={() => {
+                      const c = donor.location?.coordinates;
+                      if (Array.isArray(c) && (c[0] !== 0 || c[1] !== 0)) {
+                        setFocusPoint((p) => ({
+                          lat: c[1],
+                          lng: c[0],
+                          zoom: 16,
+                          seq: (p?.seq || 0) + 1,
+                        }));
+                      }
+                    }}
+                    className="w-full text-left flex items-center gap-3 p-2.5 rounded-xl bg-white/5 hover:bg-white/10 transition-all"
+                  >
+                    <div className="blood-badge text-xs w-10 h-10">{donor.bloodGroup}</div>
+                    <div className="flex-1 min-w-0">
+                      <p className="text-white text-sm font-medium truncate">{donor.name}</p>
+                      <p className="text-slate-500 text-xs">{donor.totalDonations || 0} donations</p>
+                    </div>
+                    <div className={`w-2 h-2 rounded-full ${donor.isAvailable ? 'bg-green-400' : 'bg-slate-600'}`} />
+                  </button>
+                ))
+              )}
             </div>
           </div>
 
@@ -287,16 +411,33 @@ export default function MapPage() {
             <div className="space-y-2 max-h-56 overflow-y-auto no-scrollbar">
               {requests.length === 0 ? (
                 <p className="text-slate-500 text-sm">No active requests nearby</p>
-              ) : requests.map(req => (
-                <div key={req._id} className="flex items-center gap-3 p-2.5 rounded-xl bg-white/5 hover:bg-white/8 transition-all">
-                  <div className="blood-badge text-xs w-10 h-10">{req.bloodGroup}</div>
-                  <div className="flex-1 min-w-0">
-                    <p className="text-white text-sm font-medium truncate">{req.hospitalName}</p>
-                    <p className="text-slate-500 text-xs">{req.unitsRequired} units needed</p>
-                  </div>
-                  <span className={`priority-${req.priority} text-xs`}>{req.priority}</span>
-                </div>
-              ))}
+              ) : (
+                requests.map((req) => (
+                  <button
+                    key={req._id}
+                    type="button"
+                    onClick={() => {
+                      const c = req.location?.coordinates;
+                      if (Array.isArray(c) && (c[0] !== 0 || c[1] !== 0)) {
+                        setFocusPoint((p) => ({
+                          lat: c[1],
+                          lng: c[0],
+                          zoom: 16,
+                          seq: (p?.seq || 0) + 1,
+                        }));
+                      }
+                    }}
+                    className="w-full text-left flex items-center gap-3 p-2.5 rounded-xl bg-white/5 hover:bg-white/10 transition-all"
+                  >
+                    <div className="blood-badge text-xs w-10 h-10">{req.bloodGroup}</div>
+                    <div className="flex-1 min-w-0">
+                      <p className="text-white text-sm font-medium truncate">{req.hospitalName}</p>
+                      <p className="text-slate-500 text-xs">{req.unitsRequired} units needed</p>
+                    </div>
+                    <span className={`priority-${req.priority} text-xs`}>{req.priority}</span>
+                  </button>
+                ))
+              )}
             </div>
           </div>
 
@@ -305,11 +446,11 @@ export default function MapPage() {
             <h3 className="font-semibold text-white mb-3">Map Legend</h3>
             <div className="space-y-2 text-sm">
               {[
-                { color: '#3b82f6', label: 'Your Location' },
+                { color: '#3b82f6', label: 'Your Exact Location' },
                 { color: '#ef4444', label: 'Donors (by blood group)' },
                 { color: '#22c55e', label: 'Live tracking donors' },
                 { color: '#f97316', label: 'Active blood requests' },
-              ].map(l => (
+              ].map((l) => (
                 <div key={l.label} className="flex items-center gap-2">
                   <div className="w-3 h-3 rounded-full" style={{ background: l.color }} />
                   <span className="text-slate-400">{l.label}</span>

@@ -132,15 +132,21 @@ exports.updateLocation = async (req, res, next) => {
   try {
     const { lat, lng, address } = req.body;
 
-    await User.findByIdAndUpdate(req.user.id, {
-      'location.coordinates': [lng, lat],
-      'location.address': address || '',
-    });
+    const updatedUser = await User.findByIdAndUpdate(
+      req.user.id,
+      {
+        'location.coordinates': [lng, lat],
+        ...(address ? { 'location.address': address } : {}),
+      },
+      { new: true }
+    ).select('name bloodGroup');
 
     // Broadcast location update
     const io = getIO();
     io.emit('donor_location_update', {
       donorId: req.user.id,
+      name: updatedUser?.name || req.user.name || 'Live User',
+      bloodGroup: updatedUser?.bloodGroup || req.user.bloodGroup || '?',
       coordinates: [lng, lat],
     });
 

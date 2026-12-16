@@ -9,6 +9,8 @@ import {
 } from 'lucide-react';
 import { useSocketStore } from '@/store/socketStore';
 import api from '@/lib/axios';
+import { LiveMapView } from '@/components/LiveMapView';
+import { ExactCoords, getExactBrowserPosition, reverseGeocodeCoords } from '@/lib/location';
 
 // Animated number counter
 function AnimatedCounter({ target, suffix = '' }: { target: number; suffix?: string }) {
@@ -121,9 +123,12 @@ function FeedItem({ item, index }: { item: any; index: number }) {
 }
 
 export default function LandingPage() {
-  const { activeRequests, socket } = useSocketStore();
+  const { activeRequests, socket, donorLocations } = useSocketStore();
   const [stats, setStats] = useState({ donors: 0, requests: 0, lives: 0, hospitals: 0 });
   const [dbRequests, setDbRequests] = useState<any[]>([]);
+  const [landingLocation, setLandingLocation] = useState<ExactCoords | null>(null);
+  const [landingDonors, setLandingDonors] = useState<any[]>([]);
+  const [locatingLanding, setLocatingLanding] = useState(false);
   const { scrollYProgress } = useScroll();
   const heroOpacity = useTransform(scrollYProgress, [0, 0.3], [1, 0]);
   const heroY = useTransform(scrollYProgress, [0, 0.3], [0, -80]);
@@ -143,8 +148,25 @@ export default function LandingPage() {
     }).catch(() => {});
   };
 
+  const detectLandingGps = async () => {
+    setLocatingLanding(true);
+    try {
+      const exact = await getExactBrowserPosition(8000);
+      const address = await reverseGeocodeCoords(exact.lat, exact.lng);
+      const full = { ...exact, address };
+      setLandingLocation(full);
+      const { data } = await api.get(`/donors/nearby?lat=${full.lat}&lng=${full.lng}&radius=25&limit=30`);
+      setLandingDonors(data?.donors || []);
+    } catch {
+      setLandingLocation((prev) => prev || { lat: 13.0827, lng: 80.2707, address: 'Click "Use My Exact GPS" to center on your location', source: 'fallback' });
+    } finally {
+      setLocatingLanding(false);
+    }
+  };
+
   useEffect(() => {
     loadLiveLandingData();
+    detectLandingGps();
   }, []);
 
   useEffect(() => {
@@ -432,6 +454,45 @@ export default function LandingPage() {
                 </div>
               </motion.div>
             ))}
+          </div>
+        </div>
+      </section>
+
+      {/* ─── Live Map Section ────────────────────────────────── */}
+      <section id="map" className="py-20">
+        <div className="max-w-7xl mx-auto px-4">
+          <div className="flex flex-wrap items-center justify-between gap-4 mb-6">
+            <div>
+              <h2 className="font-display text-3xl md:text-4xl font-black text-white">
+                LIVE <span className="text-gradient">EMERGENCY MAP</span>
+              </h2>
+              <p className="text-slate-400 text-sm mt-1">
+                {landingLocation?.address ? `📍 ${landingLocation.address}` : 'Real-time exact GPS locations of nearby donors and requests'}
+              </p>
+            </div>
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={detectLandingGps}
+                disabled={locatingLanding}
+                className="px-4 py-2 rounded-xl bg-blue-500/15 border border-blue-500/40 text-blue-300 text-sm font-semibold hover:bg-blue-500/25 transition-all disabled:opacity-60"
+              >
+                {locatingLanding ? 'Locating GPS...' : '🎯 Use My Exact GPS'}
+              </button>
+              <Link href="/dashboard/map" className="btn-emergency text-sm py-2 px-4">
+                Open Full Map
+              </Link>
+            </div>
+          </div>
+          <div className="glass-card overflow-hidden border border-white/10" style={{ height: '420px' }}>
+            <LiveMapView
+              donors={landingDonors}
+              requests={feedItems}
+              userLocation={landingLocation}
+              donorLocations={donorLocations}
+              radiusKm={25}
+              height="420px"
+            />
           </div>
         </div>
       </section>

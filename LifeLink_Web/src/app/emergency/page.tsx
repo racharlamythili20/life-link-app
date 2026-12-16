@@ -7,6 +7,8 @@ import { MapPin, Droplets, AlertCircle, Clock, Users, ChevronRight } from 'lucid
 import toast from 'react-hot-toast';
 import api from '@/lib/axios';
 import { useAuthStore } from '@/store/authStore';
+import { LiveMapView } from '@/components/LiveMapView';
+import { getExactBrowserPosition, reverseGeocodeCoords, searchPlacesNominatim } from '@/lib/location';
 
 const BLOOD_GROUPS = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];
 const PRIORITIES = [
@@ -72,23 +74,19 @@ export default function EmergencyPage() {
     }
   }, [user]);
 
-  const getLocation = () => {
+  const getLocation = async () => {
     setGettingLocation(true);
-    navigator.geolocation.getCurrentPosition(
-      async (pos) => {
-        const { latitude: lat, longitude: lng } = pos.coords;
-        // Reverse geocode with Nominatim (free)
-        try {
-          const res = await fetch(`https://nominatim.openstreetmap.org/reverse?lat=${lat}&lon=${lng}&format=json&email=support@lifelink.com`);
-          const data = await res.json();
-          setLocation({ lat, lng, address: data.display_name || `${lat.toFixed(4)}, ${lng.toFixed(4)}` });
-        } catch {
-          setLocation({ lat, lng, address: `${lat.toFixed(4)}, ${lng.toFixed(4)}` });
-        }
-        setGettingLocation(false);
-      },
-      () => { toast.error('Could not get location. Please enter manually.'); setGettingLocation(false); }
-    );
+    try {
+      const pos = await getExactBrowserPosition(10000);
+      const address = await reverseGeocodeCoords(pos.lat, pos.lng);
+      setLocation({ lat: pos.lat, lng: pos.lng, address });
+      toast.success('Exact GPS location locked!');
+    } catch {
+      toast.error('Could not get exact GPS location. Search or click the map below to pin it.');
+      setManualMode(true);
+    } finally {
+      setGettingLocation(false);
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -318,8 +316,23 @@ export default function EmergencyPage() {
             </button>
 
             {location && (
-              <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="p-3 rounded-xl bg-green-500/10 border border-green-500/30 text-green-400 text-sm">
-                📍 {location.address}
+              <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-3 mb-3">
+                <div className="p-3 rounded-xl bg-green-500/10 border border-green-500/30 text-green-400 text-sm">
+                  📍 {location.address} ({location.lat.toFixed(5)}, {location.lng.toFixed(5)}) — Click map to fine-tune pin
+                </div>
+                <div className="rounded-xl overflow-hidden border border-white/10" style={{ height: '220px' }}>
+                  <LiveMapView
+                    userLocation={{ lat: location.lat, lng: location.lng, address: location.address, source: 'manual' }}
+                    radiusKm={0}
+                    height="220px"
+                    interactivePinMode
+                    onMapClick={async ({ lat, lng }) => {
+                      const addr = await reverseGeocodeCoords(lat, lng);
+                      setLocation({ lat, lng, address: addr });
+                      toast.success('Pinned exact hospital location');
+                    }}
+                  />
+                </div>
               </motion.div>
             )}
 
@@ -343,21 +356,17 @@ export default function EmergencyPage() {
                   type="button"
                   onClick={async () => {
                     if (!manualAddress.trim()) return toast.error('Enter an address or city');
-                    let lat = 0, lng = 0;
-                    try {
-                      const res = await fetch(`https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(manualAddress)}&format=json&limit=1`);
-                      const arr = await res.json();
-                      if (arr?.[0]) {
-                        lat = parseFloat(arr[0].lat);
-                        lng = parseFloat(arr[0].lon);
-                      }
-                    } catch {}
-                    setLocation({ lat, lng, address: manualAddress.trim() });
-                    setManualMode(false);
+                    const hits = await searchPlacesNominatim(manualAddress, 1);
+                    if (hits[0]) {
+                      setLocation({ lat: hits[0].lat, lng: hits[0].lng, address: hits[0].address });
+                      setManualMode(false);
+                    } else {
+                      toast.error('Could not find that address on map. Try adding city/state.');
+                    }
                   }}
                   className="px-4 py-2.5 rounded-xl bg-red-600 text-white text-sm font-semibold hover:bg-red-700"
                 >
-                  Set
+                  Find & Pin
                 </button>
               </div>
             )}

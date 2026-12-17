@@ -87,19 +87,41 @@ export function watchExactBrowserPosition(
 }
 
 export async function reverseGeocodeCoords(lat: number, lng: number): Promise<string> {
+  // 1. Keyless ArcGIS reverse geocode (works reliably from localhost & HTTPS)
   try {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 5000);
     const res = await fetch(
-      `https://nominatim.openstreetmap.org/reverse?lat=${lat}&lon=${lng}&format=json&zoom=18`,
+      `https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/reverseGeocode?location=${lng},${lat}&f=json`,
       { signal: controller.signal }
     );
     clearTimeout(timer);
     if (res.ok) {
       const data = await res.json();
-      if (data?.display_name) return data.display_name;
+      const addr = data?.address?.LongLabel || data?.address?.Match_addr;
+      if (addr) return addr;
     }
   } catch {}
+
+  // 2. Keyless Photon (Komoot) reverse geocode fallback
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    const res = await fetch(
+      `https://photon.komoot.io/reverse?lat=${lat}&lon=${lng}`,
+      { signal: controller.signal }
+    );
+    clearTimeout(timer);
+    if (res.ok) {
+      const data = await res.json();
+      const props = data?.features?.[0]?.properties;
+      if (props) {
+        const parts = [props.name, props.street, props.city || props.district, props.state, props.country].filter(Boolean);
+        if (parts.length > 0) return parts.join(', ');
+      }
+    }
+  } catch {}
+
   return `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
 }
 
@@ -109,25 +131,58 @@ export async function searchPlacesNominatim(
 ): Promise<Array<{ lat: number; lng: number; address: string }>> {
   const q = query.trim();
   if (!q) return [];
+
+  // 1. Keyless ArcGIS World GeocodeServer (reliable from localhost & production)
   try {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 6000);
     const res = await fetch(
-      `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(q)}&format=json&limit=${limit}`,
+      `https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/findAddressCandidates?SingleLine=${encodeURIComponent(q)}&f=json&maxLocations=${limit}`,
       { signal: controller.signal }
     );
     clearTimeout(timer);
-    if (!res.ok) return [];
-    const data = await res.json();
-    if (!Array.isArray(data)) return [];
-    return data
-      .filter((item: any) => Number.isFinite(Number(item.lat)) && Number.isFinite(Number(item.lon)))
-      .map((item: any) => ({
-        lat: parseFloat(item.lat),
-        lng: parseFloat(item.lon),
-        address: item.display_name || q,
-      }));
-  } catch {
-    return [];
-  }
+    if (res.ok) {
+      const data = await res.json();
+      const candidates = data?.candidates;
+      if (Array.isArray(candidates) && candidates.length > 0) {
+        return candidates
+          .filter((c: any) => Number.isFinite(Number(c?.location?.y)) && Number.isFinite(Number(c?.location?.x)))
+          .map((c: any) => ({
+            lat: Number(c.location.y),
+            lng: Number(c.location.x),
+            address: c.address || q,
+          }));
+      }
+    }
+  } catch {}
+
+  // 2. Keyless Photon (Komoot) fallback
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 6000);
+    const res = await fetch(
+      `https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&limit=${limit}`,
+      { signal: controller.signal }
+    );
+    clearTimeout(timer);
+    if (res.ok) {
+      const data = await res.json();
+      const features = data?.features;
+      if (Array.isArray(features)) {
+        return features
+          .filter((f: any) => Array.isArray(f?.geometry?.coordinates) && f.geometry.coordinates.length >= 2)
+          .map((f: any) => {
+            const p = f.properties || {};
+            const label = [p.name, p.street, p.city || p.county || p.state, p.country].filter(Boolean).join(', ') || q;
+            return {
+              lat: Number(f.geometry.coordinates[1]),
+              lng: Number(f.geometry.coordinates[0]),
+              address: label,
+            };
+          });
+      }
+    }
+  } catch {}
+
+  return [];
 }

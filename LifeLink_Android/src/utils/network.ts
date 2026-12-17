@@ -9,12 +9,12 @@ const REMOTE_DISCOVERY_MANIFEST =
 
 const DEFAULT_BASE_URL = (
   process.env.EXPO_PUBLIC_SOCKET_URL ||
-  'https://complications-gamecube-hundred-towns.trycloudflare.com'
+  'https://3e41a38410e7c3.app.lhr.life'
 ).replace(/\/+$/, '');
 
 const RAW_FALLBACKS = (
   process.env.EXPO_PUBLIC_FALLBACK_URLS ||
-  'http://10.130.59.70:5000,http://10.23.68.70:5000,http://172.25.109.69:5000'
+  'http://10.23.68.70:5000,http://10.130.212.70:5000,http://10.130.59.70:5000'
 )
   .split(',')
   .map((u: string) => normalizeBaseUrl(u))

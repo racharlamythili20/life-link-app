@@ -10,7 +10,7 @@ import {
 
 const RAW_API_URL =
   process.env.EXPO_PUBLIC_API_URL ||
-  'https://complications-gamecube-hundred-towns.trycloudflare.com/api';
+  'https://3e41a38410e7c3.app.lhr.life/api';
 const INITIAL_API_URL = resolveBackendUrl(RAW_API_URL);
 
 const api = axios.create({

@@ -9,6 +9,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import * as Location from 'expo-location';
 import api from '../services/api';
 import { useAuthStore } from '../store/authStore';
+import { reverseGeocodeAndroid, searchPlacesAndroid } from '../utils/geocode';
 
 const BLOOD_GROUPS = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];
 const PRIORITIES = [
@@ -68,27 +69,7 @@ export default function EmergencyScreen({ navigation }: any) {
 
       const lat = loc.coords.latitude;
       const lng = loc.coords.longitude;
-
-      let address = `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
-      try {
-        const geos = await Location.reverseGeocodeAsync({ latitude: lat, longitude: lng });
-        const geo = geos?.[0];
-        const formatted = [geo?.name, geo?.street, geo?.subregion || geo?.district, geo?.city, geo?.region]
-          .filter(Boolean)
-          .filter((v, i, arr) => arr.indexOf(v) === i)
-          .join(', ');
-        if (formatted) address = formatted;
-      } catch {}
-
-      if (address.startsWith(lat.toFixed(5))) {
-        try {
-          const r = await fetch(`https://nominatim.openstreetmap.org/reverse?lat=${lat}&lon=${lng}&format=json&zoom=18`);
-          if (r.ok) {
-            const j = await r.json();
-            if (j?.display_name) address = j.display_name;
-          }
-        } catch {}
-      }
+      const address = await reverseGeocodeAndroid(lat, lng);
 
       setLocation({ lat, lng, address });
       setManualAddress(address);
@@ -112,15 +93,10 @@ export default function EmergencyScreen({ navigation }: any) {
     try {
       // Forward geocode manual address if GPS was not locked
       if (coords[0] === 0 && coords[1] === 0 && finalAddress) {
-        try {
-          const r = await fetch(`https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(finalAddress)}&format=json&limit=1`);
-          if (r.ok) {
-            const arr = await r.json();
-            if (arr?.[0]) {
-              coords = [parseFloat(arr[0].lon), parseFloat(arr[0].lat)];
-            }
-          }
-        } catch {}
+        const hits = await searchPlacesAndroid(finalAddress, 1);
+        if (hits[0]) {
+          coords = [hits[0].lng, hits[0].lat];
+        }
       }
 
       const { data } = await api.post('/requests', {

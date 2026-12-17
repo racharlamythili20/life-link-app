@@ -1,8 +1,8 @@
 // src/screens/MapScreen.tsx
 import React, { useEffect, useState, useRef, useMemo, useCallback } from 'react';
 import {
-  View, Text, StyleSheet, TouchableOpacity,
-  ScrollView, ActivityIndicator
+  View, Text, StyleSheet, TouchableOpacity, TextInput,
+  ScrollView, ActivityIndicator, Alert, Keyboard
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { WebView } from 'react-native-webview';
@@ -11,6 +11,7 @@ import api from '../services/api';
 import { useAuthStore } from '../store/authStore';
 import { useSocketStore } from '../store/socketStore';
 import { LEAFLET_CSS, LEAFLET_JS } from '../utils/leafletBundle';
+import { reverseGeocodeAndroid, searchPlacesAndroid } from '../utils/geocode';
 
 const BLOOD_GROUPS = ['All', 'A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];
 
@@ -29,6 +30,7 @@ export default function MapScreen({ navigation }: any) {
   const watchSubRef = useRef<Location.LocationSubscription | null>(null);
   const lastSavedRef = useRef<{ lat: number; lng: number } | null>(null);
   const centeredOnExactRef = useRef(false);
+  const pinModeRef = useRef(false);
 
   const [userLocation, setUserLocation] = useState<ExactLoc | null>(() => {
     const coords = (user as any)?.location?.coordinates;
@@ -46,12 +48,17 @@ export default function MapScreen({ navigation }: any) {
   const [requests, setRequests] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [locating, setLocating] = useState(false);
+  const [searching, setSearching] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [pinMode, setPinMode] = useState(false);
   const [gpsStatus, setGpsStatus] = useState<string>('Acquiring exact GPS...');
   const [selectedFilter, setSelectedFilter] = useState('All');
   const [mapStyle, setMapStyle] = useState<'street' | 'dark' | 'satellite'>('street');
   const [radius] = useState(25);
   const [selectedMarker, setSelectedMarker] = useState<any>(null);
   const [webViewReady, setWebViewReady] = useState(false);
+
+  pinModeRef.current = pinMode;
 
   const persistCoords = useCallback(
     async (lat: number, lng: number, address?: string) => {
@@ -74,28 +81,6 @@ export default function MapScreen({ navigation }: any) {
     },
     [user, updateLocation, updateUser]
   );
-
-  const reverseGeocode = async (lat: number, lng: number): Promise<string> => {
-    try {
-      const geos = await Location.reverseGeocodeAsync({ latitude: lat, longitude: lng });
-      const g = geos?.[0];
-      const formatted = [g?.name, g?.street, g?.subregion || g?.district, g?.city, g?.region]
-        .filter(Boolean)
-        .filter((v, i, arr) => arr.indexOf(v) === i)
-        .join(', ');
-      if (formatted) return formatted;
-    } catch {}
-    try {
-      const res = await fetch(
-        `https://nominatim.openstreetmap.org/reverse?lat=${lat}&lon=${lng}&format=json&zoom=18`
-      );
-      if (res.ok) {
-        const data = await res.json();
-        if (data?.display_name) return data.display_name;
-      }
-    } catch {}
-    return `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
-  };
 
   const fetchNearby = useCallback(
     async (lat: number, lng: number, filterGroup: string) => {
@@ -126,9 +111,10 @@ export default function MapScreen({ navigation }: any) {
       lng: number,
       accuracy: number | undefined,
       isExact: boolean,
-      forceCenter = false
+      forceCenter = false,
+      knownAddress?: string
     ) => {
-      const address = isExact ? await reverseGeocode(lat, lng) : undefined;
+      const address = knownAddress || (isExact ? await reverseGeocodeAndroid(lat, lng) : undefined);
       setUserLocation((prev) => ({
         latitude: lat,
         longitude: lng,
@@ -160,12 +146,12 @@ export default function MapScreen({ navigation }: any) {
       try {
         const servicesOn = await Location.hasServicesEnabledAsync().catch(() => true);
         if (!servicesOn) {
-          setGpsStatus('Device GPS is OFF — enable Location for exact pin');
+          setGpsStatus('Device GPS is OFF — turn on Location or search a place');
         }
 
         const { status } = await Location.requestForegroundPermissionsAsync();
         if (status !== 'granted') {
-          setGpsStatus('Location permission denied — grant permission for exact GPS');
+          setGpsStatus('Location denied — search place or grant GPS permission');
           const fallback = userLocation || { latitude: 13.0827, longitude: 80.2707, isExact: false };
           if (!userLocation) setUserLocation(fallback);
           await fetchNearby(fallback.latitude, fallback.longitude, selectedFilter);
@@ -173,7 +159,6 @@ export default function MapScreen({ navigation }: any) {
           return;
         }
 
-        // Render fast using lastKnown provisionally ONLY if recent, never stop there
         const lastKnown = await Location.getLastKnownPositionAsync({ maxAge: 120000 }).catch(() => null);
         if (lastKnown?.coords && !userLocation) {
           await applyExactFix(
@@ -185,7 +170,6 @@ export default function MapScreen({ navigation }: any) {
           );
         }
 
-        // Always fetch a fresh high-accuracy GPS fix
         const getFix = async (accuracy: Location.Accuracy, ms: number) => {
           const p = Location.getCurrentPositionAsync({ accuracy });
           const t = new Promise<never>((_, rej) => setTimeout(() => rej(new Error('timeout')), ms));
@@ -210,7 +194,7 @@ export default function MapScreen({ navigation }: any) {
         } else if (!userLocation && !lastKnown?.coords) {
           const fallback = { latitude: 13.0827, longitude: 80.2707, isExact: false };
           setUserLocation(fallback);
-          setGpsStatus('GPS timeout indoors — move near window & tap 📍');
+          setGpsStatus('GPS weak indoors — search exact place or tap 📌');
           await fetchNearby(fallback.latitude, fallback.longitude, selectedFilter);
         }
       } catch {
@@ -222,6 +206,23 @@ export default function MapScreen({ navigation }: any) {
     [applyExactFix, fetchNearby, selectedFilter, userLocation]
   );
 
+  const handlePlaceSearch = async () => {
+    const q = searchQuery.trim();
+    if (!q || searching) return;
+    Keyboard.dismiss();
+    setSearching(true);
+    try {
+      const hits = await searchPlacesAndroid(q, 1);
+      if (!hits[0]) {
+        Alert.alert('Not Found', 'Could not find that place. Try adding city or landmark name.');
+      } else {
+        await applyExactFix(hits[0].lat, hits[0].lng, undefined, true, true, hits[0].address);
+      }
+    } finally {
+      setSearching(false);
+    }
+  };
+
   useEffect(() => {
     acquireExactGps(true);
 
@@ -229,9 +230,9 @@ export default function MapScreen({ navigation }: any) {
       .then(({ status }) => {
         if (status !== 'granted') return null;
         return Location.watchPositionAsync(
-          { accuracy: Location.Accuracy.High, timeInterval: 5000, distanceInterval: 5 },
+          { accuracy: Location.Accuracy.High, timeInterval: 8000, distanceInterval: 10 },
           (loc) => {
-            if (loc?.coords) {
+            if (loc?.coords && !pinModeRef.current) {
               applyExactFix(
                 loc.coords.latitude,
                 loc.coords.longitude,
@@ -328,7 +329,6 @@ export default function MapScreen({ navigation }: any) {
     syncWebViewState();
   }, [syncWebViewState]);
 
-  // Static offline-resilient Leaflet HTML shell — never tears down WebView on data updates
   const mapHtml = useMemo(() => {
     return `<!DOCTYPE html>
 <html>
@@ -411,6 +411,16 @@ export default function MapScreen({ navigation }: any) {
 
       window.setMapLayer('street');
 
+      map.on('click', function(e) {
+        if (e && e.latlng && window.ReactNativeWebView) {
+          window.ReactNativeWebView.postMessage(JSON.stringify({
+            type: 'map_click',
+            lat: e.latlng.lat,
+            lng: e.latlng.lng
+          }));
+        }
+      });
+
       var hasCentered = false;
       window.centerMap = function(lat, lng, zoom) {
         map.flyTo([lat, lng], zoom || 16, { animate: true, duration: 0.7 });
@@ -449,10 +459,10 @@ export default function MapScreen({ navigation }: any) {
           });
           L.marker([u.lat, u.lng], { icon: userIcon, zIndexOffset: 1000 })
             .addTo(layerGroup)
-            .bindPopup('<b>📍 You (' + (u.isExact ? 'Exact GPS' : 'Saved') + ')</b><br>' + (u.address || '') + '<br><small>' + u.lat.toFixed(6) + ', ' + u.lng.toFixed(6) + '</small>');
+            .bindPopup('<b>📍 You (' + (u.isExact ? 'Exact Location' : 'Saved') + ')</b><br>' + (u.address || '') + '<br><small>' + u.lat.toFixed(6) + ', ' + u.lng.toFixed(6) + '</small>');
 
           if (!hasCentered || (u.isExact && !window._centeredExact)) {
-            map.setView([u.lat, u.lng], u.accuracy && u.accuracy < 150 ? 16 : 14);
+            map.setView([u.lat, u.lng], u.accuracy && u.accuracy < 150 ? 16 : 15);
             hasCentered = true;
             if (u.isExact) window._centeredExact = true;
           }
@@ -499,7 +509,7 @@ export default function MapScreen({ navigation }: any) {
 </html>`;
   }, []);
 
-  const handleWebViewMessage = (event: any) => {
+  const handleWebViewMessage = async (event: any) => {
     try {
       const payload = JSON.parse(event.nativeEvent.data);
       if (payload.type === 'request') {
@@ -507,6 +517,9 @@ export default function MapScreen({ navigation }: any) {
         navigation.navigate('RequestDetail', { request: fullReq, requestId: fullReq._id });
       } else if (payload.type === 'donor') {
         setSelectedMarker({ type: 'donor', data: payload.data });
+      } else if (payload.type === 'map_click' && pinModeRef.current && payload.lat && payload.lng) {
+        setPinMode(false);
+        await applyExactFix(payload.lat, payload.lng, undefined, true, true);
       }
     } catch {}
   };
@@ -515,11 +528,43 @@ export default function MapScreen({ navigation }: any) {
     <View style={styles.container}>
       <SafeAreaView style={styles.header}>
         <Text style={styles.headerTitle}>🗺 Live Donor Map</Text>
-        <View style={styles.liveBadge}>
-          <View style={styles.liveDot} />
-          <Text style={styles.liveText}>{locating ? 'GPS...' : 'LIVE'}</Text>
+        <View style={styles.headerRight}>
+          <TouchableOpacity
+            onPress={() => {
+              const next = !pinMode;
+              setPinMode(next);
+              if (next) {
+                Alert.alert('Set Pin Mode', 'Tap anywhere on the map to pin your exact location.');
+              }
+            }}
+            style={[styles.pinChip, pinMode && styles.pinChipActive]}
+          >
+            <Text style={[styles.pinChipText, pinMode && { color: '#fca5a5' }]}>
+              {pinMode ? '📌 Tap Map' : '📌 Pin'}
+            </Text>
+          </TouchableOpacity>
+          <View style={styles.liveBadge}>
+            <View style={styles.liveDot} />
+            <Text style={styles.liveText}>{locating ? 'GPS...' : 'LIVE'}</Text>
+          </View>
         </View>
       </SafeAreaView>
+
+      {/* Search Place Bar */}
+      <View style={styles.searchRow}>
+        <TextInput
+          value={searchQuery}
+          onChangeText={setSearchQuery}
+          onSubmitEditing={handlePlaceSearch}
+          placeholder="Search street, hospital or area..."
+          placeholderTextColor="#64748b"
+          returnKeyType="search"
+          style={styles.searchInput}
+        />
+        <TouchableOpacity onPress={handlePlaceSearch} disabled={searching} style={styles.searchBtn}>
+          {searching ? <ActivityIndicator size="small" color="#fff" /> : <Text style={styles.searchBtnText}>Find</Text>}
+        </TouchableOpacity>
+      </View>
 
       {/* Exact GPS Location Strip */}
       <TouchableOpacity onPress={() => acquireExactGps(true)} style={styles.locationBanner} activeOpacity={0.85}>
@@ -585,7 +630,7 @@ export default function MapScreen({ navigation }: any) {
           }}
           style={styles.controlBtn}
         >
-          <Text style={{ fontSize: 12, color: '#e2e8f0', fontWeight: '700' }}>
+          <Text style={{ fontSize: 16 }}>
             {mapStyle === 'street' ? '🗺' : mapStyle === 'dark' ? '🌙' : '🛰'}
           </Text>
         </TouchableOpacity>
@@ -643,16 +688,24 @@ export default function MapScreen({ navigation }: any) {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#0a0a0f' },
-  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 20, paddingBottom: 8 },
+  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingBottom: 6 },
   headerTitle: { color: '#f1f5f9', fontSize: 18, fontWeight: '700' },
+  headerRight: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  pinChip: { backgroundColor: 'rgba(255,255,255,0.07)', paddingHorizontal: 10, paddingVertical: 5, borderRadius: 16, borderWidth: 1, borderColor: 'rgba(255,255,255,0.15)' },
+  pinChipActive: { backgroundColor: 'rgba(220,38,38,0.25)', borderColor: '#ef4444' },
+  pinChipText: { color: '#cbd5e1', fontSize: 11, fontWeight: '700' },
   liveBadge: { flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: 'rgba(239,68,68,0.1)', paddingHorizontal: 10, paddingVertical: 5, borderRadius: 20, borderWidth: 1, borderColor: 'rgba(239,68,68,0.3)' },
   liveDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: '#ef4444' },
   liveText: { color: '#ef4444', fontSize: 10, fontWeight: '700' },
-  locationBanner: { marginHorizontal: 16, marginBottom: 6, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 10, backgroundColor: 'rgba(59,130,246,0.12)', borderWidth: 1, borderColor: 'rgba(59,130,246,0.3)', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  searchRow: { flexDirection: 'row', marginHorizontal: 16, marginBottom: 6, gap: 8 },
+  searchInput: { flex: 1, backgroundColor: 'rgba(255,255,255,0.07)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.12)', borderRadius: 10, paddingHorizontal: 12, paddingVertical: 8, color: '#f8fafc', fontSize: 13 },
+  searchBtn: { backgroundColor: '#dc2626', borderRadius: 10, paddingHorizontal: 14, justifyContent: 'center', alignItems: 'center' },
+  searchBtnText: { color: '#fff', fontSize: 13, fontWeight: '700' },
+  locationBanner: { marginHorizontal: 16, marginBottom: 4, paddingHorizontal: 12, paddingVertical: 7, borderRadius: 10, backgroundColor: 'rgba(59,130,246,0.12)', borderWidth: 1, borderColor: 'rgba(59,130,246,0.3)', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   locationBannerText: { color: '#93c5fd', fontSize: 12, fontWeight: '600', flex: 1 },
   coordsText: { color: '#60a5fa', fontSize: 10, fontWeight: '700' },
-  filterScroll: { maxHeight: 52 },
-  filterContent: { paddingHorizontal: 16, gap: 8, paddingVertical: 8 },
+  filterScroll: { maxHeight: 48 },
+  filterContent: { paddingHorizontal: 16, gap: 8, paddingVertical: 6 },
   filterChip: { paddingHorizontal: 14, paddingVertical: 7, borderRadius: 20, backgroundColor: 'rgba(255,255,255,0.06)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)' },
   filterChipActive: { backgroundColor: 'rgba(220,38,38,0.2)', borderColor: 'rgba(220,38,38,0.5)' },
   filterText: { color: '#64748b', fontSize: 13, fontWeight: '600' },

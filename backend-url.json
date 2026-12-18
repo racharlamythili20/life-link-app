@@ -1,7 +1,8 @@
 {
   "urls": [
+    "http://10.65.17.70:5000",
+    "https://d18aabcca1b0b3.app.lhr.life",
     "http://10.23.68.70:5000",
-    "https://hawk-treasure-marking-individuals.trycloudflare.com",
     "http://10.130.212.70:5000",
     "http://10.130.59.70:5000"
   ]
